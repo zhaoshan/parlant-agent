@@ -17,12 +17,16 @@ lifespan：启动时建连接层（MongoConnection + MySqlConnection）→ 仓�
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+# 应用级 stdlib 日志：INFO 起、stderr 直出（与 uvicorn 日志并存；仅在没有 root handler 时生效）
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 
 from app.authz import get_auth_provider
 from app.authz.middleware import AuthzMiddleware

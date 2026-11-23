@@ -21,8 +21,11 @@ from typing import Any
 import jwt
 from fastapi import Request
 
+from dataclasses import replace
+
 from app.authz.context import AuthorizationContext
 from app.authz.errors import AuthError
+from app.authz.resolver import PermissionResolver
 from app.authz.token import claims_to_context, extract_token
 from app.authz.versions import TokenVersionGuard
 
@@ -50,6 +53,16 @@ class GatewayProvider:
             ),
             service_token=settings.iam_versions_token,
             app_code=settings.jwt_audience or "parlant-agent-server",
+        )
+        # JWT 瘦身权限解析（unify-iam docs/09）：新 token 不再带 permissions claim →
+        # 经 /api/v1/auth/authorization 实时解析（(membershipId,ver) 缓存 + claims 双读回落）。
+        self._perm_resolver = PermissionResolver(
+            authorization_url=settings.iam_authorization_url
+            or (
+                settings.iam_token_url.rstrip("/").rsplit("/token", 1)[0] + "/authorization"
+                if settings.iam_token_url
+                else ""
+            )
         )
         self._client: jwt.PyJWKClient | None = None  # 懒初始化：首次验签才联网拉，启动不阻塞
 
@@ -103,4 +116,13 @@ class GatewayProvider:
                 raise AuthError(401, str(exc)) from None
             except (ConnectionError, RuntimeError) as exc:
                 raise AuthError(502, str(exc)) from None
-        return ctx
+        # docs/09 权限解析：端点不可用 → 回落 claims（老 token 仍带 permissions，行为同改造前）；
+        # 端点 401（TOKEN_STALE）→ AuthError(401) 交前端静默刷新重试。
+        roles, permissions = self._perm_resolver.resolve(
+            membership_id=membership_id,
+            token_ver=int(payload.get("ver") or 0),
+            claims_roles=ctx.roles,
+            claims_permissions=ctx.permissions,
+            bearer=token,
+        )
+        return replace(ctx, roles=roles, permissions=permissions)
