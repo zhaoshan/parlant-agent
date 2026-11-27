@@ -61,6 +61,10 @@ def _row_to_dict(row: UserSession, timeout_seconds: int = 86400) -> dict[str, An
         "updated_at": row.updated_at,
         "last_message_at": row.last_message_at,
         "initial_variables": row.initial_variables,
+        "mode": row.mode,
+        "human_agent_id": row.human_agent_id,
+        "handoff_at": row.handoff_at,
+        "returned_at": row.returned_at,
     }
     # 有效性判定（台账侧，不依赖 runtime）
     now = _utcnow()
@@ -114,6 +118,15 @@ class UserSessionRepository:
                 await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN agent_status VARCHAR(16) NULL"))
             if "initial_variables" not in cols:
                 await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN initial_variables JSON NULL"))
+            # 人工转交（M1）：mode 冗余镜像 + 认领坐席 + 转交时间
+            if "mode" not in cols:
+                await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'auto'"))
+            if "human_agent_id" not in cols:
+                await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN human_agent_id VARCHAR(64) NULL"))
+            if "handoff_at" not in cols:
+                await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN handoff_at DATETIME NULL"))
+            if "returned_at" not in cols:
+                await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN returned_at DATETIME NULL"))
 
     # ------------------------------------------------------------ 写
     async def create(
@@ -182,6 +195,104 @@ class UserSessionRepository:
             )
             await session.commit()
         return r.rowcount > 0
+
+    async def set_handoff(
+        self,
+        session_id: str,
+        *,
+        mode: str,
+        handoff_at: datetime | None = None,
+        human_agent_id: str | None = None,
+        clear_human: bool = False,
+        new_episode: bool = True,
+    ) -> bool:
+        """人工转交台账镜像：一次"人工服务回合"的状态机（M2 修订）。
+
+        - mode=manual + new_episode=True（auto→manual 新回合）：写 handoff_at，
+          **重置** human_agent_id=NULL、returned_at=NULL（重新转交 = 新回合，
+          上一回合的认领/交还让位；历史消息在 session_messages 里可溯）。
+        - mode=manual + new_episode=False（已 manual 的幂等镜像）：只刷 mode，
+          **不动**认领状态（避免重复转交把已认领的会话打回待接管）。
+        - mode=auto（交还 AI）：写 returned_at，**保留** human_agent_id 作
+          "谁处理过"的关联记录（坐席台"已结束"列表据此展示）；clear_human=True 才物理清除。
+        """
+        now = _utcnow()
+        values: dict[str, Any] = {"mode": mode, "updated_at": now}
+        if mode == "manual":
+            if new_episode:
+                values["handoff_at"] = handoff_at or now
+                values["human_agent_id"] = human_agent_id  # 新回合默认重置为 NULL（待认领）
+                values["returned_at"] = None
+        else:  # 交还 AI
+            values["returned_at"] = now
+            if clear_human:
+                values["human_agent_id"] = None
+        async with self._mysql.session_factory() as session:
+            r = await session.execute(
+                update(UserSession)
+                .where(UserSession.session_id == session_id)
+                .values(**values)
+            )
+            await session.commit()
+        return r.rowcount > 0
+
+    # ------------------------------------------------------------ 人工坐席（M2 认领/队列）
+    async def claim_handoff(self, session_id: str, human_agent_id: str) -> bool:
+        """原子认领（M2 竞争安全）：仅当未认领时写入 human_agent_id。
+
+        UPDATE ... WHERE human_agent_id IS NULL——并发两个坐席抢单只有一个 rowcount=1，
+        天然防抢单（DB 行锁串行化），无需分布式锁。
+        """
+        async with self._mysql.session_factory() as session:
+            r = await session.execute(
+                update(UserSession)
+                .where(
+                    UserSession.session_id == session_id,
+                    UserSession.mode == "manual",
+                    UserSession.human_agent_id.is_(None),
+                )
+                .values(human_agent_id=human_agent_id, updated_at=_utcnow())
+            )
+            await session.commit()
+        return r.rowcount > 0
+
+    async def list_handoff(
+        self,
+        *,
+        scope: str,
+        human_agent_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """坐席台队列（M2）：
+        pending=待接管（manual 且未认领）、mine=我接入的（manual 且我认领）、
+        closed=已完结的人工服务回合（**交还 AI**（returned_at 非空，含"谁处理的"记录）
+        或**会话已结束**（status != active））——覆盖"交还后从队列消失无迹可查"的缺口。
+        """
+        stmt = select(UserSession).where(UserSession.handoff_at.isnot(None))
+        if scope == "pending":
+            stmt = stmt.where(
+                UserSession.mode == "manual",
+                UserSession.human_agent_id.is_(None),
+                UserSession.status == "active",
+            )
+        elif scope == "mine":
+            stmt = stmt.where(
+                UserSession.mode == "manual",
+                UserSession.human_agent_id == human_agent_id,
+                UserSession.status == "active",
+            )
+        elif scope == "closed":
+            stmt = stmt.where(
+                or_(
+                    UserSession.returned_at.isnot(None),
+                    UserSession.status != "active",
+                )
+            )
+        order_col = UserSession.returned_at if scope == "closed" else UserSession.handoff_at
+        stmt = stmt.order_by(order_col.desc()).limit(limit)
+        async with self._mysql.session_factory() as session:
+            rows = (await session.execute(stmt)).scalars().all()
+        return [_row_to_dict(r, self._timeout_seconds) for r in rows]
 
     # ------------------------------------------------------------ 读
     async def list(

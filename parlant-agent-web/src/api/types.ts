@@ -90,6 +90,17 @@ export interface SessionLedgerRow {
   created_at: string
   updated_at: string
   last_message_at: string | null
+  /** 会话模式（M1 人工转交镜像）：auto=AI 自动回复 / manual=人工服务中（引擎静默） */
+  mode?: string
+  /** 认领坐席 id（M2；null=待接管） */
+  human_agent_id?: string | null
+  /** 转交时间（M1；null=未转交） */
+  handoff_at?: string | null
+  /** 交还 AI 时间（M2；非空=上一人工回合已完结，human_agent_id 为处理人记录） */
+  returned_at?: string | null
+  /** 队列预览（GET /api/handoff/queue 附带：最近一条客户消息） */
+  preview?: string
+  preview_at?: string
   /** 台账侧有效性：status=active 且未结束且未超时 */
   valid: boolean
   /** 无效原因：normal(正常结束) / timeout(超时结束) / null(有效) */
@@ -115,6 +126,10 @@ export interface SessionMessage {
   trace_id: string | null
   status: MessageStatus
   event_offset: number | null
+  /** 发出者身份（M1 人工转交）：ai=AI 自动回复（默认）| human=人工坐席显式回复 */
+  sender_type?: 'ai' | 'human'
+  human_agent_id?: string | null
+  human_agent_name?: string | null
   created_at: string
   updated_at: string
 }

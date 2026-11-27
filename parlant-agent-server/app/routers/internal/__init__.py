@@ -4,5 +4,6 @@
 """
 
 from app.routers.internal.agents import router as internal_agents_router
+from app.routers.internal.sessions import router as internal_sessions_router
 
-__all__ = ["internal_agents_router"]
+__all__ = ["internal_agents_router", "internal_sessions_router"]

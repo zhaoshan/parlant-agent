@@ -6,6 +6,7 @@ import './index.css'
 import AppLayout from './components/AppLayout'
 import AuthBootstrap from './components/AuthBootstrap'
 import Build from './pages/Build'
+import Console from './pages/Console'
 import Home from './pages/Home'
 import Observability from './pages/Observability'
 import Placeholder from './pages/Placeholder'
@@ -34,6 +35,7 @@ createRoot(document.getElementById('root')!).render(
               element={<Placeholder title="渠道部署" desc="版本 × 渠道部署矩阵：钉钉 / 飞书 / web widget 接入（预留 · 规划见 plan/阶段5 §5.8）" backTo="/build" backLabel="返回 Agent 构建" />}
             />
             <Route path="/simulate" element={<Simulate />} />
+            <Route path="/console" element={<Console />} />
             <Route
               path="/auto-sim"
               element={<Placeholder title="自动仿真" desc="仿真脚本 + 执行记录（阶段6）" backTo="/simulate" />}

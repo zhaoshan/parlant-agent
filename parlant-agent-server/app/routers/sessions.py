@@ -200,6 +200,54 @@ async def list_messages(
     return await _svc(request).get_messages(session_id, request_id)
 
 
+@sessions_router.post("/{session_id}/handoff")
+async def trigger_handoff(
+    session_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(SESSION_SEND)),
+) -> dict[str, Any]:
+    """用户侧/坐席台触发人工转交（M2；幂等，与内置工具共用 SessionService.handoff）。"""
+    return await _svc(request).handoff(session_id, actor=f"user:{ctx.user_id}")
+
+
+@sessions_router.post("/{session_id}/handoff/claim")
+async def claim_handoff(
+    session_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(SESSION_SEND)),
+) -> dict[str, Any]:
+    """坐席认领（M2）：原子防抢单，已被认领返回 409。"""
+    try:
+        return await _svc(request).claim_handoff(session_id, human_agent_id=ctx.user_id)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _map_http_error(exc, "认领失败") from exc
+
+
+@sessions_router.post("/{session_id}/handoff/return")
+async def return_handoff(
+    session_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(SESSION_SEND)),
+) -> dict[str, Any]:
+    """交还 AI（M2 坐席台）：mode=auto + 清坐席认领。"""
+    return await _svc(request).return_to_ai(session_id)
+
+
+handoff_router = APIRouter(prefix="/api/handoff", tags=["handoff"])
+
+
+@handoff_router.get("/queue")
+async def handoff_queue(
+    request: Request,
+    scope: str = "pending",
+    ctx: AuthorizationContext = Depends(require(SESSION_READ)),
+) -> dict[str, Any]:
+    """坐席台队列（M2）：pending 待接管 / mine 我接入的 / closed 已结束。"""
+    return await _svc(request).handoff_queue(scope=scope, human_agent_id=ctx.user_id)
+
+
 @sessions_router.get("/{session_id}/events")
 async def stream_events(
     session_id: str,

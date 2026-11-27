@@ -23,9 +23,9 @@ interface SseEvent {
 }
 
 /** 人工转接标记：agent 消息（通常来自 canned response）内含此标记时，前端渲染转接卡片。
- *  与定义层 csr_human_handoff 预设话术约定一致；替换客服系统地址只需改 HANDOFF_URL。 */
+ *  与定义层 csr_human_handoff 预设话术约定一致。卡片只做状态告知——用户无需离开本窗口，
+ *  人工客服在坐席台（/console）回复后消息直接出现在当前对话里。 */
 const HANDOFF_MARKER = '[[HUMAN_HANDOFF]]'
-const HANDOFF_URL = 'https://example.com/human-support?session='
 const stripMarker = (text: string) => text.replaceAll(HANDOFF_MARKER, '').trim()
 
 export default function Simulate() {
@@ -72,12 +72,28 @@ export default function Simulate() {
     esRef.current = null
   }
 
+  const [manual, setManual] = useState(false) // 人工服务中（引擎静默，消息仅人工坐席可见/回复）
+
+  // manual 期间轮询台账 mode（5s）：坐席"交还 AI"不产生 SSE 事件（PATCH 无事件流），
+  // 靠轮询及时撤下"人工服务中"横幅；ai_agent 消息到达时也会即时清除（见 SSE 处理）。
+  useEffect(() => {
+    if (!manual || !activeId) return
+    const t = setInterval(() => {
+      sessionsApi
+        .detail(activeId)
+        .then((r) => setManual(r.ledger?.mode === 'manual'))
+        .catch(() => {})
+    }, 5000)
+    return () => clearInterval(t)
+  }, [manual, activeId])
+
   const openSession = useCallback(
-    (sessionId: string, valid: boolean, reason: string | null) => {
+    (sessionId: string, valid: boolean, reason: string | null, mode?: string) => {
       closeSse()
       setActiveId(sessionId)
       setMessages([])
       setProcessing(false)
+      setManual(mode === 'manual')
       // 有效性由台账侧判定（status/ended/超时），不依赖 runtime 探活
       setDeadSession(!valid)
       setInvalidReason(reason)
@@ -146,6 +162,25 @@ export default function Simulate() {
           return [...prev, msg(ev.id, 'agent', text, ev.trace_id ?? null, off, null)]
         })
         setProcessing(false)
+        if (text.includes(HANDOFF_MARKER)) setManual(true) // 转接话术已出 → 进入人工服务模式
+        else setManual(false) // AI 又在回复 → 已交还（交还后首条 AI 回复即时清横幅）
+      } else if (src === 'human_agent' || src === 'human_agent_on_behalf_of_ai_agent') {
+        // 人工坐席回复（M2）：显式人工带"人工客服·昵称"标识；无痕代发呈现为普通 AI 回复
+        const explicitHuman = src === 'human_agent'
+        const name = ev.data?.participant?.display_name ?? null
+        setMessages((prev) =>
+          prev.some((m) => m.message_id === ev.id)
+            ? prev
+            : [
+                ...prev,
+                {
+                  ...msg(ev.id, 'agent', text, null, off, null),
+                  sender_type: explicitHuman ? ('human' as const) : ('ai' as const),
+                  human_agent_name: explicitHuman ? name : null,
+                },
+              ],
+        )
+        setManual(true)
       }
     }
     es.onerror = () => {
@@ -260,7 +295,7 @@ export default function Simulate() {
                     ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]'
                     : 'border-transparent hover:bg-[var(--bg)]'
                 }`}
-                onClick={() => openSession(s.session_id, s.valid, s.invalid_reason)}
+                onClick={() => openSession(s.session_id, s.valid, s.invalid_reason, s.mode)}
               >
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
@@ -307,40 +342,49 @@ export default function Simulate() {
                 : '该会话已结束（正常结束）：历史消息可查看，继续提问请新建会话。'}
             </div>
           )}
+          {!deadSession && manual && (
+            <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[12px] text-[var(--warning)]">
+              <span className="h-1.5 w-1.5 flex-none animate-pulse rounded-full bg-[var(--warning)]" />
+              人工服务中：AI 已停止自动回复，您发送的消息将由人工客服在坐席台查看并回复。
+            </div>
+          )}
           <div ref={threadRef} className="flex-1 overflow-y-auto px-8 pb-3 pt-6">
             <div className="mx-auto flex max-w-[720px] flex-col gap-4">
               {messages.map((m) => {
                 const handoff = m.role === 'agent' && m.content.includes(HANDOFF_MARKER)
+                const isHuman = m.role === 'agent' && m.sender_type === 'human'
                 return (
                 <div key={m.message_id} className={`flex flex-col gap-1.5 ${m.role === 'customer' ? 'items-start' : 'items-end'}`}>
                   <div className={`flex items-center gap-1.5 text-[11.5px] text-[var(--muted)] ${m.role === 'agent' ? 'flex-row-reverse' : ''}`}>
                     {m.role === 'customer' ? m.user_name ?? '用户' : m.agent_name ?? 'Agent'}
+                    {isHuman && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--warning)]">
+                        <span className="h-1 w-1 rounded-full bg-[var(--warning)]" />
+                        人工客服{m.human_agent_name ? `·${m.human_agent_name}` : ''}
+                      </span>
+                    )}
                   </div>
                   <div
                     className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                       m.role === 'customer'
                         ? 'rounded-tl border border-[var(--line)] bg-[var(--surface)]'
-                        : 'rounded-tr border border-[var(--primary-line)] bg-[var(--primary-weak)]'
+                        : isHuman
+                          ? 'rounded-tr border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)]'
+                          : 'rounded-tr border border-[var(--primary-line)] bg-[var(--primary-weak)]'
                     }`}
                   >
                     {stripMarker(m.content) || (handoff ? ' ' : m.content)}
                     {m.status === 'streaming' && <span className="ml-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--primary)] align-middle" />}
                   </div>
                   {handoff && (
-                    <div className="flex w-[72%] flex-col gap-2 rounded-xl border border-[var(--warning-line,var(--line))] bg-[var(--surface)] px-3.5 py-3">
+                    <div className="flex w-[72%] flex-col gap-1.5 rounded-xl border border-[var(--warning-line,var(--line))] bg-[var(--surface)] px-3.5 py-3">
                       <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ink)]">
-                        <span className="inline-block h-2 w-2 rounded-full bg-[var(--warning,var(--primary))]" />
-                        正在转接人工客服
+                        <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--warning,var(--primary))]" />
+                        已转接人工客服
                       </div>
                       <div className="text-[12px] leading-relaxed text-[var(--muted)]">
-                        当前会话已标记转人工，您可以点击下面按钮进入人工坐席页面继续沟通。
+                        无需离开本窗口：您继续发送的消息将由人工客服接收，回复会直接出现在当前对话中。
                       </div>
-                      <button
-                        className="self-start rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] px-3 py-1.5 text-[12px] text-[var(--primary)] hover:opacity-80"
-                        onClick={() => window.open(`${HANDOFF_URL}${encodeURIComponent(activeId ?? '')}`, '_blank')}
-                      >
-                        进入人工服务页面 →
-                      </button>
                     </div>
                   )}
                   {m.role === 'agent' && (
@@ -506,6 +550,7 @@ function msg(
     trace_id: traceId,
     status: 'completed',
     event_offset: offset,
+    sender_type: 'ai',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }

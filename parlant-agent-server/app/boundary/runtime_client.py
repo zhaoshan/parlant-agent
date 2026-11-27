@@ -155,6 +155,20 @@ class RuntimeClient:
             resp.raise_for_status()
             return resp.json()
 
+    async def patch_session(self, session_id: str, *, mode: str | None = None) -> dict[str, Any]:
+        """转发 Parlant `PATCH /sessions/{id}`（SessionUpdateParamsDTO：mode/title/...）。
+
+        人工转交（M1）：mode="manual" 时引擎对后续事件整轮短路（engine.py:200），
+        AI 停止自动回复；mode="auto" 为交还 AI。
+        """
+        body: dict[str, Any] = {}
+        if mode:
+            body["mode"] = mode
+        async with self._client() as client:
+            resp = await client.patch(f"{self._base}/sessions/{session_id}", json=body)
+            resp.raise_for_status()
+            return resp.json()
+
     async def list_sessions(self) -> list[dict[str, Any]]:
         async with self._client() as client:
             resp = await client.get(f"{self._base}/sessions")

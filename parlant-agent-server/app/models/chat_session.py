@@ -42,6 +42,14 @@ class UserSession(Base):
     # 会话发起时的变量生效初始快照 {变量名: {"value": 生效值, "source": "override"|"default"}}
     # （弹窗改了 → override 记修改后值；未改 → default 记 Agent 构建默认值）
     initial_variables: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # 人工转交（M1 人工转交闭环，docs/03-production/03-人工转交.md §4）：
+    # mode=manual 时引擎整轮短路（真值在 runtime 会话 store，此处冗余镜像便于队列查询）；
+    # human_agent_id 为认领坐席（M2 认领竞争的原子条件），交还 AI 后**保留**作处理人记录；
+    # handoff_at 为本次人工服务回合的转交时间；returned_at 为交还 AI 时间（NULL=未交还）。
+    mode: Mapped[str] = mapped_column(String(16), default="auto")
+    human_agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    handoff_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class SessionMessage(Base):
@@ -69,3 +77,9 @@ class SessionMessage(Base):
     event_offset: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+    # 人工转交（M1）：role=agent 消息的发出者身份——ai=AI 自动回复（默认）；
+    # human=人工坐席显式回复（聊天页渲染"人工客服·昵称"标）。
+    # human_agent_* 记录坐席身份（显式模式）；无痕代发（on_behalf_of_ai）时 sender_type=ai。
+    sender_type: Mapped[str] = mapped_column(String(8), default="ai")
+    human_agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    human_agent_name: Mapped[str | None] = mapped_column(String(128), nullable=True)

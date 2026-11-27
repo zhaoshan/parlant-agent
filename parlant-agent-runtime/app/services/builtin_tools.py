@@ -11,6 +11,10 @@ loader 按名字 resolve_tool 成 ToolRef 挂到节点/指南上，SDK 收集 To
 - variable_update：声明式会话变量写入——把调用方声明的变量值写进 ContextVariableStore
   （key=customer_id 客户级覆盖，优先级最高，见 docs/06-dev-process/02）。
 - tavily_search：联网搜索（需 TAVILY_API_KEY；未配置返回提示不抛错）。
+
+人工转交闭环（2026-11-23 M1，docs/03-production/03-人工转交.md §5）：
+- transfer_to_human：内置化转人工——委托 server 幂等 handoff 端点切 manual 模式
+  （resolve_tool 内置优先 → 同名 remote 声明自动失效，定义零改动）。
 """
 
 import os
@@ -165,11 +169,49 @@ async def tavily_search(context: p.ToolContext, query: str) -> p.ToolResult:
         return p.ToolResult(data={"error": str(exc), "results": []})
 
 
+@p.tool
+async def transfer_to_human(context: p.ToolContext, reason: str | None = None) -> p.ToolResult:
+    """Initiate handoff to a human agent and stop automatic AI responses.
+
+    转人工闭环（docs/03-production/03-人工转交.md §5）：委托 server 的幂等 handoff 端点
+    把会话切成 manual 模式（引擎整轮短路，下一条用户消息起 AI 不再自动回复）。
+    reason 供坐席台展示转交原因（如"客户要求人工""多次未解决"）。
+    失败返回 status=failed，LLM 应如实告知转接未成功，不得谎称已转接。
+    """
+    from app.config import get_settings
+
+    settings = get_settings()
+    url = f"{settings.server_base_url}/api/internal/sessions/{context.session_id}/handoff"
+    headers: dict[str, str] = {}
+    if settings.internal_token:
+        headers["X-Internal-Token"] = settings.internal_token
+    _log(f"transfer_to_human: [{_ctx(context)}] reason={reason!r} -> POST {url}")
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+            resp = await client.post(url, json={"reason": reason}, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        _log(f"transfer_to_human: [{_ctx(context)}] -> {data}")
+        return p.ToolResult(data={"status": "manual", "reason": reason, **data})
+    except Exception as exc:  # noqa: BLE001 - 工具内吞错并回执，避免打断会话
+        _log(f"transfer_to_human: [{_ctx(context)}] -> 异常 {type(exc).__name__}: {exc}")
+        return p.ToolResult(
+            data={
+                "status": "failed",
+                "reason": reason,
+                "error": f"转接人工失败（{type(exc).__name__}）：请稍后重试或换其他方式联系人工",
+            }
+        )
+
+
 # 定义层工具名 -> ToolRef（@p.tool 产物即 ToolEntry，是合法 ToolRef）
 BUILTIN_TOOLS: dict[str, Any] = {
     "journey_node_counter": journey_node_counter,
     "variable_update": variable_update,
     "tavily_search": tavily_search,
+    "transfer_to_human": transfer_to_human,
 }
 
 

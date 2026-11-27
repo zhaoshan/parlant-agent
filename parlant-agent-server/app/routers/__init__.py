@@ -12,8 +12,8 @@ from app.routers.agents import router as agents_router
 from app.routers.auth import me_router
 from app.routers.auth import router as auth_router
 from app.routers.health import router as health_router
-from app.routers.internal import internal_agents_router
-from app.routers.sessions import customers_router, sessions_router
+from app.routers.internal import internal_agents_router, internal_sessions_router
+from app.routers.sessions import customers_router, handoff_router, sessions_router
 from app.routers.settings import router as settings_router
 from app.routers.traces import traces_router
 
@@ -21,8 +21,10 @@ __all__ = [
     "agents_router",
     "auth_router",
     "customers_router",
+    "handoff_router",
     "health_router",
     "internal_agents_router",
+    "internal_sessions_router",
     "me_router",
     "sessions_router",
     "settings_router",

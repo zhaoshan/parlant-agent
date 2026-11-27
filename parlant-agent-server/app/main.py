@@ -43,8 +43,10 @@ from app.routers import (
     agents_router,
     auth_router,
     customers_router,
+    handoff_router,
     health_router,
     internal_agents_router,
+    internal_sessions_router,
     me_router,
     sessions_router,
     settings_router,
@@ -129,9 +131,11 @@ def create_app() -> FastAPI:
     app.include_router(agents_router)
     app.include_router(sessions_router)
     app.include_router(customers_router)
+    app.include_router(handoff_router)
     app.include_router(traces_router)
     app.include_router(settings_router)
     app.include_router(internal_agents_router)
+    app.include_router(internal_sessions_router)
     return app
 
 

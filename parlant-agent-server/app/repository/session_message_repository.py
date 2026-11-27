@@ -18,6 +18,9 @@
     trace_id      VARCHAR(64)  可空（langfuse trace；用户提问通常无 → 留空不记）
     status        VARCHAR(16)  default 'completed'（streaming | completed）
     event_offset  INT           可空（Parlant 事件 offset，辅助排序）
+    sender_type   VARCHAR(8)   default 'ai'（ai=AI 自动回复 | human=人工坐席显式回复）
+    human_agent_id   VARCHAR(64)  可空（坐席用户 id）
+    human_agent_name VARCHAR(128) 可空（坐席昵称）
     created_at    DATETIME
     updated_at    DATETIME
 """
@@ -53,6 +56,9 @@ def _row_to_dict(row: SessionMessage) -> dict[str, Any]:
         "trace_id": row.trace_id,
         "status": row.status,
         "event_offset": row.event_offset,
+        "sender_type": row.sender_type,
+        "human_agent_id": row.human_agent_id,
+        "human_agent_name": row.human_agent_name,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -65,6 +71,26 @@ class SessionMessageRepository:
     async def ensure_schema(self) -> None:
         async with self._mysql.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # 轻量迁移：老表补人工转交列（M1，docs/03-production/03-人工转交.md §4）
+            from sqlalchemy import text
+
+            cols = {
+                r[0]
+                for r in (
+                    await conn.execute(
+                        text(
+                            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'session_messages'"
+                        )
+                    )
+                ).fetchall()
+            }
+            if "sender_type" not in cols:
+                await conn.execute(text("ALTER TABLE session_messages ADD COLUMN sender_type VARCHAR(8) NOT NULL DEFAULT 'ai'"))
+            if "human_agent_id" not in cols:
+                await conn.execute(text("ALTER TABLE session_messages ADD COLUMN human_agent_id VARCHAR(64) NULL"))
+            if "human_agent_name" not in cols:
+                await conn.execute(text("ALTER TABLE session_messages ADD COLUMN human_agent_name VARCHAR(128) NULL"))
 
     # ------------------------------------------------------------ 写（幂等 upsert，按 session_id+message_id）
     async def upsert(
@@ -83,6 +109,9 @@ class SessionMessageRepository:
         status: str = "completed",
         event_offset: int | None = None,
         content_type: str = "text",
+        sender_type: str = "ai",
+        human_agent_id: str | None = None,
+        human_agent_name: str | None = None,
     ) -> dict[str, Any]:
         """INSERT ... ON DUPLICATE KEY UPDATE：存在则更新内容/状态（流式完成更新），否则插入（首条）。"""
         from sqlalchemy.dialects.mysql import insert as mysql_insert
@@ -102,6 +131,9 @@ class SessionMessageRepository:
             trace_id=trace_id,
             status=status,
             event_offset=event_offset,
+            sender_type=sender_type,
+            human_agent_id=human_agent_id,
+            human_agent_name=human_agent_name,
             created_at=now,
             updated_at=now,
         )
@@ -109,6 +141,9 @@ class SessionMessageRepository:
             content=content,
             status=status,
             trace_id=trace_id,
+            sender_type=sender_type,
+            human_agent_id=human_agent_id,
+            human_agent_name=human_agent_name,
             updated_at=now,
         )
         async with self._mysql.session_factory() as session:
@@ -161,3 +196,23 @@ class SessionMessageRepository:
             )
             await session.commit()
         return res.rowcount > 0
+
+    async def latest_customer_messages(self, session_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """每个会话最近一条客户消息（坐席台队列预览用；一条 SQL 取回，避免 N+1）。"""
+        if not session_ids:
+            return {}
+        from sqlalchemy import func
+
+        subq = (
+            select(SessionMessage.session_id, func.max(SessionMessage.id).label("mid"))
+            .where(
+                SessionMessage.session_id.in_(session_ids),
+                SessionMessage.role == "customer",
+            )
+            .group_by(SessionMessage.session_id)
+            .subquery()
+        )
+        stmt = select(SessionMessage).join(subq, SessionMessage.id == subq.c.mid)
+        async with self._mysql.session_factory() as session:
+            rows = (await session.execute(stmt)).scalars().all()
+        return {r.session_id: _row_to_dict(r) for r in rows}

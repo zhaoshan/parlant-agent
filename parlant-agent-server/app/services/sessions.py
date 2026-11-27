@@ -369,6 +369,74 @@ class SessionService:
             return {"closed": False, "session_id": session_id}
         return {"closed": True, "session_id": session_id, "reason": reason}
 
+    # ------------------------------------------------------------ 人工转交（M1，docs/03-production/03-人工转交.md）
+    async def handoff(self, session_id: str, *, reason: str | None = None, actor: str = "tool") -> dict[str, Any]:
+        """触发人工转交：runtime 切 manual（幂等）+ 台账镜像 + 入队（队列=派生查询，无需独立入队）。
+
+        供三处共用：内置工具 transfer_to_human（经 /api/internal/*，actor="tool"）、
+        转接卡片、坐席台（M2）。mode 真值在 runtime 会话 store；台账冗余镜像便于队列查询。
+        已 manual 时直接返回（重复转交无副作用）。
+        """
+        # 1) runtime 当前 mode（不存在则 404 透传）
+        session = await self._runtime.get_session(session_id)
+        current_mode = (session or {}).get("mode", "auto")
+        already = current_mode == "manual"
+        if not already:
+            await self._runtime.patch_session(session_id, mode="manual")
+        # 2) 台账镜像：auto→manual 开新回合（重置认领状态）；已 manual 只镜像不动认领
+        await self._repo.set_handoff(session_id, mode="manual", new_episode=not already)
+        print(f"[session-service] 人工转交 session={session_id} actor={actor} reason={reason!r} already={already}")
+        return {"session_id": session_id, "mode": "manual", "already_manual": already, "reason": reason}
+
+    async def return_to_ai(self, session_id: str) -> dict[str, Any]:
+        """交还 AI：runtime 切回 auto + 台账写 returned_at（保留 human_agent_id 作处理人记录）。"""
+        await self._runtime.patch_session(session_id, mode="auto")
+        await self._repo.set_handoff(session_id, mode="auto")
+        print(f"[session-service] 交还 AI session={session_id}")
+        return {"session_id": session_id, "mode": "auto"}
+
+    # ------------------------------------------------------------ 坐席台（M2）
+    async def claim_handoff(self, session_id: str, human_agent_id: str) -> dict[str, Any]:
+        """坐席认领：DB 原子 UPDATE（WHERE human_agent_id IS NULL）防抢单，失败=已被他人认领。"""
+        ok = await self._repo.claim_handoff(session_id, human_agent_id)
+        if not ok:
+            ledger = await self._repo.get(session_id)
+            if not ledger:
+                raise HTTPException(status_code=404, detail=f"会话 {session_id} 不存在")
+            if ledger.get("mode") != "manual":
+                raise HTTPException(status_code=409, detail="该会话不在人工服务状态（可能已交还 AI）")
+            raise HTTPException(
+                status_code=409,
+                detail=f"会话已被坐席 {ledger.get('human_agent_id')} 认领",
+            )
+        print(f"[session-service] 坐席认领 session={session_id} by={human_agent_id}")
+        return {"session_id": session_id, "human_agent_id": human_agent_id, "claimed": True}
+
+    async def handoff_queue(
+        self,
+        *,
+        scope: str,
+        human_agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """坐席台队列：pending（待接管）/ mine（我接入的）/ closed（已结束）。
+
+        每条会话附带最近一条客户消息作预览（联 session_messages）。
+        """
+        if scope not in ("pending", "mine", "closed"):
+            raise HTTPException(status_code=422, detail="scope 必须是 pending|mine|closed")
+        rows = await self._repo.list_handoff(scope=scope, human_agent_id=human_agent_id)
+        # 队列预览：最近一条客户消息（一条查询取回，避免 N+1）
+        if self._msg_repo and rows:
+            previews = await self._msg_repo.latest_customer_messages(
+                [r["session_id"] for r in rows]
+            )
+            for r in rows:
+                p = previews.get(r["session_id"])
+                if p:
+                    r["preview"] = p.get("content", "")[:80]
+                    r["preview_at"] = p.get("created_at")
+        return {"sessions": rows, "count": len(rows)}
+
     async def delete_session(self, session_id: str) -> dict[str, Any]:
         """删除会话台账 + 消息历史（前端列表删除）；若为草稿试跑会话，删除后释放 @draft 实例。"""
         deleted_ledger = await self._repo.delete(session_id)
@@ -392,16 +460,32 @@ class SessionService:
                 self._note_ledger_error(session_id, exc)
 
     async def post_event(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """转发发消息/事件；若为 customer message 则 touch 台账并落消息记录。"""
+        """转发发消息/事件；customer/human 消息落消息记录并 touch 台账。"""
         # 草稿会话兜底：runtime 重启会清空 @draft 实例（transient 存储），且本进程重启后
         # _draft_sessions 登记也会丢；发消息前按台账补加载实例，否则引擎
         # read_agent('{agent_id}@draft') 抛 ItemNotFoundError、消息无响应。
-        if payload.get("kind") == "message" and payload.get("source") == "customer":
+        kind = payload.get("kind")
+        source = payload.get("source")
+        is_customer_msg = kind == "message" and source == "customer"
+        # 人工坐席消息（M1 人工转交）：显式 human_agent / 无痕代发 on_behalf_of_ai_agent
+        HUMAN_SOURCES = {"human_agent", "human_agent_on_behalf_of_ai_agent"}
+        is_human_msg = kind == "message" and source in HUMAN_SOURCES
+        if is_customer_msg or is_human_msg:
+            # 人工消息同样需要实例在线：runtime 重启后 @draft 丢失时，坐席回复也会
+            # read_agent 失败（事件创建走 _load_context），与客户消息同一兜底。
             await self._ensure_session_instance(session_id)
+        # 显式人工消息必须带 participant.display_name（parlant api/sessions.py:1849 强校验）；
+        # 坐席身份经 metadata（query 参数注入）传到这里，组装成事件 participant。
+        if kind == "message" and source == "human_agent" and "participant" not in payload:
+            meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            payload["participant"] = {
+                "id": meta.get("user_id"),
+                "display_name": meta.get("user_name") or meta.get("user_id") or "人工客服",
+            }
         # 前端 request_id：写入事件 metadata（随事件留存 runtime），并登记 pending 供 SSE 关联 Agent 回复
         request_id = payload.get("metadata", {}).get("request_id") if isinstance(payload.get("metadata"), dict) else None
         event = await self._runtime.post_event(session_id, payload)
-        if payload.get("kind") == "message" and payload.get("source") == "customer":
+        if is_customer_msg or is_human_msg:
             self._pending_requests[session_id] = request_id or self._gen_request_id()
             try:
                 await self._repo.touch(
@@ -412,7 +496,10 @@ class SessionService:
                 self._note_ledger_error(session_id, exc)
             if self._msg_repo:
                 try:
-                    await self.record_customer_message(session_id, payload, request_id or self._pending_requests[session_id], event)
+                    if is_customer_msg:
+                        await self.record_customer_message(session_id, payload, request_id or self._pending_requests[session_id], event)
+                    else:
+                        await self.record_human_message(session_id, payload, request_id or self._pending_requests[session_id], event)
                 except Exception as exc:  # noqa: BLE001 - 消息记录失败不阻断转发
                     self._note_ledger_error(session_id, exc)
         return event
@@ -487,6 +574,47 @@ class SessionService:
             trace_id=trace_id,
             status="completed",
             event_offset=event.get("offset"),
+        )
+
+    async def record_human_message(
+        self,
+        session_id: str,
+        payload: dict[str, Any],
+        request_id: str,
+        event: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """人工坐席回复记一条（role=agent，M1 人工转交）。
+
+        sender_type：显式 human_agent → "human"（聊天页渲染"人工客服·昵称"标）；
+        无痕代发 on_behalf_of_ai_agent → "ai"（对客户呈现为 AI 回复，无人工标识）。
+        坐席身份经 metadata.user_id/user_name 传入（坐席台发消息时随 query 注入）。
+        """
+        if not self._msg_repo:
+            return None
+        content = str(payload.get("message", ""))
+        ledger = await self._repo.get(session_id)
+        agent_id = (ledger or {}).get("agent_id")
+        meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        explicit = payload.get("source") == "human_agent"
+        trace_id = event.get("trace_id")
+        if trace_id in (None, "", "<main>"):
+            trace_id = None
+        return await self._msg_repo.upsert(
+            session_id=session_id,
+            request_id=request_id,
+            message_id=event.get("id") or self._gen_request_id(),
+            role="agent",
+            content=content,
+            agent_id=agent_id,
+            agent_name=await self._agent_name(agent_id) if agent_id else None,
+            user_id=meta.get("user_id"),
+            user_name=meta.get("user_name"),
+            trace_id=trace_id,
+            status="completed",
+            event_offset=event.get("offset"),
+            sender_type="human" if explicit else "ai",
+            human_agent_id=meta.get("user_id") if explicit else None,
+            human_agent_name=meta.get("user_name") if explicit else None,
         )
 
     async def _ensure_session_title(self, session_id: str, content: str) -> None:

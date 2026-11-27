@@ -4,13 +4,14 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { agentsApi } from '../api/client'
 import { useApp } from '../store/app'
 import { useAuth } from '../store/auth'
-import { AutoIcon, BuildIcon, ChatIcon, DeployIcon, GearIcon, MarketIcon, PulseIcon } from './Icons'
+import { AutoIcon, BuildIcon, ChatIcon, DeployIcon, GearIcon, HeadsetIcon, MarketIcon, PulseIcon } from './Icons'
 
 const NAV = [
   { to: '/build', label: 'Agent 构建', Icon: BuildIcon },
   { to: '/skills', label: '技能市场', Icon: MarketIcon, reserved: true },
   { to: '/deploy', label: '渠道部署', Icon: DeployIcon, reserved: true },
   { to: '/simulate', label: '模拟对话', Icon: ChatIcon },
+  { to: '/console', label: '人工坐席', Icon: HeadsetIcon },
   { to: '/auto-sim', label: '自动仿真', Icon: AutoIcon },
   { to: '/obs', label: '追踪与观测', Icon: PulseIcon },
   { to: '/settings', label: '设置', Icon: GearIcon },

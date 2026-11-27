@@ -50,6 +50,14 @@ export const PulseIcon = (p: P) => (
   </svg>
 )
 
+/** 人工坐席（耳机） */
+export const HeadsetIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 14v-2a9 9 0 0 1 18 0v2" />
+    <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+  </svg>
+)
+
 export const GearIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="3" />

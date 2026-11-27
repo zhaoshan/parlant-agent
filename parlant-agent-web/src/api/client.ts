@@ -206,6 +206,25 @@ export const sessionsApi = {
   },
 }
 
+// ---------- 人工坐席（M2 坐席台，docs/03-production/03-人工转交.md） ----------
+export const handoffApi = {
+  /** 队列：pending 待接管 / mine 我接入的 / closed 已结束（附最近客户消息预览） */
+  queue: (scope: 'pending' | 'mine' | 'closed') =>
+    request<{ sessions: SessionLedgerRow[]; count: number }>(`/api/handoff/queue?scope=${scope}`),
+  /** 坐席认领（原子防抢单；409=已被他人认领/已交还） */
+  claim: (sessionId: string) =>
+    request<{ session_id: string; human_agent_id: string; claimed: boolean }>(
+      `/api/sessions/${sessionId}/handoff/claim`,
+      { method: 'POST' },
+    ),
+  /** 交还 AI：mode=auto + 清认领 */
+  returnToAi: (sessionId: string) =>
+    request<{ session_id: string; mode: string }>(`/api/sessions/${sessionId}/handoff/return`, { method: 'POST' }),
+  /** 手动触发转人工（用户侧/坐席台） */
+  trigger: (sessionId: string) =>
+    request<{ session_id: string; mode: string; already_manual: boolean }>(`/api/sessions/${sessionId}/handoff`, { method: 'POST' }),
+}
+
 // ---------- 旅程流程图布局（连线挂载点 + 节点坐标，纯 UI，独立于定义层） ----------
 export type AnchorSide = 'top' | 'right' | 'bottom' | 'left'
 export interface EdgeAnchors {
