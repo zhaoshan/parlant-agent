@@ -29,9 +29,12 @@ class AgentLoader:
 
     async def load(self, definition: AgentDefinition) -> p.Agent:
         agent_def = definition.agent
-        # 幂等：已存在则先卸载（含子实体）再重建
-        if await self._server.find_agent(id=agent_def.id):
-            await self._unloader.delete_entities(agent_def.id)
+        # 幂等清理：**无条件**先卸载再重建——不能只在本进程 find_agent 命中时才清：
+        # variable_store 已外置 Mongo（持久化）而 AgentStore 瞬态，runtime 重启后
+        # find_agent 必 miss，若跳过清理，旧代变量实体（含 tool 绑定）会在 Mongo 里
+        # 逐代累积，引擎按 tag 全量加载 → 每代各触发一次 freshness 工具调用
+        # （2026-11-30 实测：draft tag 下 3 代旧绑定 → 单次加载 10+ 次重复调工具）。
+        await self._unloader.delete_entities(agent_def.id)
         try:
             agent, journey_map = await self._builder.build(definition)
         except Exception:

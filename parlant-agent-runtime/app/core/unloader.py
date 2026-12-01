@@ -99,4 +99,9 @@ class AgentUnloader:
                     await getattr(store, del_method)(item.id)
                 except Exception:  # noqa: BLE001 - 尽力删除，最后统一删 agent
                     pass
-        await container[AgentStore].delete_agent(p.AgentId(agent_id))
+        # agent 本体尽力删除：loader 现在无条件先清理（重启后 AgentStore 瞬态为空、
+        # Mongo 侧子实体仍残留的场景），此时 delete_agent 会 ItemNotFoundError，属正常。
+        try:
+            await container[AgentStore].delete_agent(p.AgentId(agent_id))
+        except Exception:  # noqa: BLE001 - agent 不存在（重启后首载）时无可删
+            pass

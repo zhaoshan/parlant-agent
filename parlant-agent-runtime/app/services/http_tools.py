@@ -62,9 +62,14 @@ def register_remote_tools(tools: list[Any]) -> list[str]:
     for t in tools:
         if (t.source or "builtin") != "remote":
             continue
-        if t.id in _REMOTE_TOOLS:
-            continue
         entry = make_http_tool(t)
+        # 同名重注册 = 覆盖（与 parlant PluginServer.enable_tool 语义一致）：
+        # 旧实现"同名跳过"会让首次注册的配置永久生效——published 先加载（无
+        # variable_mappings 的旧声明）后，草稿的 mappings/URL 修改永远进不了闭包。
+        # 工具按名全局共享，后加载者覆盖（草稿试跑期草稿生效；发布后 published
+        # 重载再覆盖回来，同配置无感）。配置变化时留痕。
+        if t.id in _REMOTE_TOOLS:
+            logger.info(f"[remote-tool:{t.id}] 重注册（配置以后加载者为准）")
         _REMOTE_TOOLS[t.id] = entry
         registered.append(t.id)
     return registered
@@ -158,6 +163,11 @@ async def _http_invoke(
     args = dict(kwargs)
     headers = dict(static_headers)
 
+    # 先剔除 None 值入参：LLM 对可选参数常显式传 null（input_schema 有该属性就会传），
+    # 不剔除会导致 ① "customer_id" in args 为 True 跳过自动注入 → URL 拼出 /customer/None
+    # （2026-11-30 实测 404）；② headers=None 混进 remaining 变成 query 参数。
+    args = {k: v for k, v in args.items() if v is not None}
+
     # 动态 header（JSON 字符串，LLM 可按需传）
     if args.get("headers"):
         try:
@@ -166,6 +176,8 @@ async def _http_invoke(
                 headers.update({str(k): str(v) for k, v in dyn.items()})
         except ValueError:
             logger.warning(f"[remote-tool:{name}] headers 非 JSON，忽略: {args['headers']!r}")
+    else:
+        args.pop("headers", None)  # 防御：空串等 falsy 非 None 值也不进 remaining
 
     # request_body（JSON 字符串）整体覆盖 body
     request_body = args.pop("request_body", None)
