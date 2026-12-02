@@ -25,7 +25,9 @@ from app.authz.provider import AuthProvider
 PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
 INTERNAL_PREFIX = "/api/internal"
 # 免认证前缀：登录本身是取令牌的入口（此时还没有凭证），必然公开（doc09/AUTH BFF）。
-PUBLIC_PREFIXES = ("/api/auth",)
+# /api/widget：web widget 渠道公开端点（阶段5 §5.8），以渠道 key + widget_token 自鉴权
+# （域名白名单 + HMAC 会话令牌，见 app/routers/widget.py），不走用户鉴权。
+PUBLIC_PREFIXES = ("/api/auth", "/api/widget")
 
 
 class AuthzMiddleware:

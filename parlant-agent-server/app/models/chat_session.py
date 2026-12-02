@@ -50,6 +50,9 @@ class UserSession(Base):
     human_agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     handoff_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     returned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # web widget 渠道（阶段5 §5.8）：会话归属的部署实例 id（widget_deployments.deployment_id）；
+    # widget 端点据此校验"会话属于该 key 对应的部署实例"，防跨部署越权。
+    deployment_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class SessionMessage(Base):

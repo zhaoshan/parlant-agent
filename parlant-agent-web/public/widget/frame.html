@@ -1,0 +1,319 @@
+<!doctype html>
+<!-- parlant-agent web widget 聊天面板（iframe 内运行，与 /api/widget/* 同源，零 CORS）。
+     凭证经 location.hash 传入（不进 server 日志/Referer）；UI 复刻 Simulate.tsx 聊天气泡。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在线客服</title>
+<style>
+  :root { --primary:#4F46E5; --primary-weak:#EEF2FF; --primary-line:#C7D2FE;
+          --warn:#B45309; --warn-weak:#FFFBEB; --warn-line:#FDE68A;
+          --ink:#1F2937; --ink2:#4B5563; --muted:#9CA3AF; --line:#E5E7EB; --bg:#F7F8FA; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  body { display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font-size:13px; }
+  /* header */
+  .hd { flex:none; display:flex; align-items:center; gap:10px; padding:12px 14px;
+        background:var(--primary); color:#fff; }
+  .hd .avatar { width:34px; height:34px; border-radius:50%; background:rgba(255,255,255,.2);
+        display:flex; align-items:center; justify-content:center; font-weight:600; font-size:14px; }
+  .hd .tt { flex:1; min-width:0; }
+  .hd .tt b { display:block; font-size:13.5px; }
+  .hd .tt span { display:block; font-size:11px; opacity:.85; margin-top:1px; }
+  .hd .x { width:28px; height:28px; border:none; border-radius:8px; background:transparent;
+        color:#fff; font-size:16px; cursor:pointer; opacity:.85; }
+  .hd .x:hover { background:rgba(255,255,255,.15); opacity:1; }
+  /* thread */
+  .thread { flex:1; overflow-y:auto; padding:14px 12px; }
+  .col { display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; flex-direction:column; gap:4px; }
+  .row.me { align-items:flex-end; }
+  .row.other { align-items:flex-start; }
+  .meta { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+  .badge { display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:99px;
+        border:1px solid var(--warn-line); background:var(--warn-weak); color:var(--warn);
+        font-size:9.5px; font-weight:500; }
+  .badge i { width:4px; height:4px; border-radius:50%; background:var(--warn); }
+  .bub { max-width:82%; padding:9px 12px; border-radius:12px; line-height:1.6; font-size:13px;
+        white-space:pre-wrap; word-break:break-word; }
+  .me .bub { border-bottom-right-radius:4px; background:var(--primary); color:#fff; }
+  .other .bub { border-bottom-left-radius:4px; background:#fff; border:1px solid var(--line); }
+  .other.human .bub { border-color:var(--warn-line); background:var(--warn-weak); }
+  .cursor { display:inline-block; width:6px; height:6px; border-radius:50%;
+        background:var(--primary); animation:blink 1s infinite; vertical-align:middle; }
+  @keyframes blink { 50% { opacity:.2; } }
+  .typing { display:flex; gap:4px; padding:10px 12px; background:#fff; border:1px solid var(--line);
+        border-radius:12px; border-bottom-left-radius:4px; width:fit-content; }
+  .typing i { width:6px; height:6px; border-radius:50%; background:var(--muted); animation:bnc 1s infinite; }
+  .typing i:nth-child(2){animation-delay:.15s} .typing i:nth-child(3){animation-delay:.3s}
+  @keyframes bnc { 30% { transform:translateY(-4px); } }
+  .handoff-card { border:1px solid var(--warn-line); background:var(--warn-weak); border-radius:10px;
+        padding:10px 12px; font-size:12px; color:var(--warn); line-height:1.6; max-width:82%; }
+  .handoff-card b { display:flex; align-items:center; gap:6px; font-size:12.5px; margin-bottom:3px; }
+  .handoff-card b i { width:7px; height:7px; border-radius:50%; background:var(--warn); animation:blink 1.2s infinite; }
+  .sys { text-align:center; font-size:11px; color:var(--muted); }
+  /* manual banner */
+  .manual { flex:none; display:none; align-items:center; gap:6px; padding:7px 12px;
+        background:var(--warn-weak); border-bottom:1px solid var(--warn-line);
+        color:var(--warn); font-size:11.5px; }
+  .manual.on { display:flex; }
+  .manual i { width:6px; height:6px; border-radius:50%; background:var(--warn); animation:blink 1.2s infinite; flex:none; }
+  /* composer */
+  .cp { flex:none; display:flex; align-items:flex-end; gap:8px; padding:10px 12px;
+        background:#fff; border-top:1px solid var(--line); }
+  .cp textarea { flex:1; resize:none; border:1px solid var(--line); border-radius:10px;
+        padding:8px 10px; font-size:13px; line-height:1.5; max-height:110px; outline:none;
+        font-family:inherit; color:var(--ink); }
+  .cp textarea:focus { border-color:var(--primary); box-shadow:0 0 0 3px var(--primary-weak); }
+  .cp button { width:36px; height:36px; flex:none; border:none; border-radius:10px;
+        background:var(--primary); color:#fff; cursor:pointer;
+        display:flex; align-items:center; justify-content:center; }
+  .cp button:disabled { opacity:.45; cursor:not-allowed; }
+  .cp button svg { width:16px; height:16px; }
+</style>
+</head>
+<body>
+  <div class="hd">
+    <div class="avatar" id="hdAvatar">客</div>
+    <div class="tt"><b id="hdTitle">在线客服</b><span id="hdSub">通常几秒内回复</span></div>
+    <button class="x" id="btnClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="manual" id="manualBar"><i></i>人工服务中：AI 已停止自动回复，人工客服将在此回复您</div>
+  <div class="thread" id="thread"><div class="col" id="col"></div></div>
+  <div class="cp">
+    <textarea id="input" rows="1" placeholder="输入消息…（Enter 发送）"></textarea>
+    <button id="btnSend" aria-label="发送">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+    </button>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+  // ---------- 参数（hash 传凭证：不进 server 日志/Referer） ----------
+  var P = {};
+  try { P = JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}'); } catch (e) {}
+  var KEY = P.key || '', SID = P.s || '', TOKEN = P.t || '';
+  var USER_NAME = P.userName || '';
+  var A = P.a || {};
+  var HANDOFF_MARKER = '[[HUMAN_HANDOFF]]';
+
+  var color = A.primary_color || '#4F46E5';
+  document.documentElement.style.setProperty('--primary', color);
+  document.getElementById('hdTitle').textContent = A.title || '在线客服';
+  document.getElementById('hdSub').textContent = A.subtitle || '';
+  document.getElementById('hdAvatar').textContent = (A.title || '客').slice(0, 1);
+  document.title = A.title || '在线客服';
+
+  var col = document.getElementById('col');
+  var thread = document.getElementById('thread');
+  var input = document.getElementById('input');
+  var btnSend = document.getElementById('btnSend');
+  var manualBar = document.getElementById('manualBar');
+  var offset = 0;
+  var es = null;
+  var seen = {};           // message_id 去重
+  var streaming = {};      // 流式中的气泡 message_id -> element
+  var typingEl = null;
+  var nearBottom = true;
+
+  document.getElementById('btnClose').addEventListener('click', function () {
+    try { parent.postMessage({ pw: true, type: 'close' }, '*'); } catch (e) {}
+  });
+
+  thread.addEventListener('scroll', function () {
+    nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+  });
+  function scrollBottom(force) {
+    if (force || nearBottom) thread.scrollTop = thread.scrollHeight;
+  }
+
+  // ---------- 渲染 ----------
+  function stripMarker(t) { return (t || '').split(HANDOFF_MARKER).join('').trim(); }
+
+  function addMsg(m) {
+    // m: {id, role:'customer'|'agent', content, senderType, humanName, streaming}
+    if (m.id && seen[m.id] && !streaming[m.id]) return null;
+    if (m.id) seen[m.id] = true;
+    var row = document.createElement('div');
+    var isMe = m.role === 'customer';
+    var isHuman = m.role === 'agent' && m.senderType === 'human';
+    row.className = 'row ' + (isMe ? 'me' : 'other' + (isHuman ? ' human' : ''));
+    var meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = isMe ? (USER_NAME || '我') : (isHuman ? '人工客服' + (m.humanName ? '·' + m.humanName : '') : (A.title || '客服'));
+    if (isHuman) {
+      var b = document.createElement('span');
+      b.className = 'badge'; b.innerHTML = '<i></i>人工';
+      meta.appendChild(b);
+    }
+    var bub = document.createElement('div');
+    bub.className = 'bub';
+    var text = stripMarker(m.content);
+    bub.textContent = text;
+    if (m.streaming) bub.innerHTML += ' <span class="cursor"></span>';
+    row.appendChild(meta); row.appendChild(bub);
+    if (!isMe && m.content && m.content.indexOf(HANDOFF_MARKER) >= 0) {
+      var card = document.createElement('div');
+      card.className = 'handoff-card';
+      card.innerHTML = '<b><i></i>已转接人工客服</b>无需离开本窗口：您继续发送的消息将由人工客服接收，回复会直接出现在当前对话中。';
+      row.appendChild(card);
+      setManual(true);
+    }
+    col.appendChild(row);
+    scrollBottom();
+    bub._row = row;  // 供发送流程在竞态时移除整条乐观消息
+    return bub;
+  }
+
+  function setTyping(on) {
+    if (on && !typingEl) {
+      typingEl = document.createElement('div');
+      typingEl.className = 'row other';
+      typingEl.innerHTML = '<div class="typing"><i></i><i></i><i></i></div>';
+      col.appendChild(typingEl);
+      scrollBottom(true);
+    } else if (!on && typingEl) {
+      typingEl.remove(); typingEl = null;
+    }
+  }
+
+  function setManual(on) { manualBar.classList.toggle('on', !!on); }
+
+  // ---------- SSE（min_offset 续传；断线 EventSource 自动重连） ----------
+  function startSse(minOffset) {
+    offset = minOffset;
+    es = new EventSource('/api/widget/sessions/' + encodeURIComponent(SID) +
+      '/events?key=' + encodeURIComponent(KEY) + '&token=' + encodeURIComponent(TOKEN) +
+      '&min_offset=' + offset + '&wait_for_data=60');
+    es.onmessage = function (e) {
+      var ev; try { ev = JSON.parse(e.data); } catch (err) { return; }
+      var off = ev.offset || 0;
+      if (off >= offset) offset = off + 1;
+      if (ev.kind === 'status') {
+        var st = ev.data && ev.data.status;
+        setTyping(st === 'processing' || st === 'typing' || st === 'acknowledged');
+        return;
+      }
+      if (ev.kind !== 'message') return;
+      setTyping(false);
+      var src = ev.source;
+      var text = (ev.data && ev.data.message) || '';
+      if (src === 'customer') {
+        if (!seen[ev.id]) addMsg({ id: ev.id, role: 'customer', content: text });
+      } else if (src === 'ai_agent') {
+        var chunks = ev.data && ev.data.chunks;
+        var done = true, content = text;
+        if (Array.isArray(chunks)) {
+          done = chunks.length > 0 && chunks[chunks.length - 1] === null;
+          content = chunks.filter(function (c) { return c !== null; }).join('');
+        }
+        if (streaming[ev.id]) {
+          streaming[ev.id].textContent = stripMarker(content);
+          if (done) { streaming[ev.id].parentNode && cleanupStream(ev.id); }
+          scrollBottom();
+        } else {
+          var bub = addMsg({ id: ev.id, role: 'agent', content: content, streaming: !done });
+          if (!done && bub) streaming[ev.id] = bub;
+        }
+        if (content.indexOf(HANDOFF_MARKER) >= 0) setManual(true);
+        else if (done) setManual(false);   // AI 恢复回复 → 已交还
+      } else if (src === 'human_agent' || src === 'human_agent_on_behalf_of_ai_agent') {
+        var explicit = src === 'human_agent';
+        if (!seen[ev.id]) addMsg({
+          id: ev.id, role: 'agent', content: text,
+          senderType: explicit ? 'human' : 'ai',
+          humanName: explicit ? ((ev.data && ev.data.participant && ev.data.participant.display_name) || '') : '',
+        });
+        setManual(true);
+      }
+    };
+  }
+  function cleanupStream(id) { delete streaming[id]; }
+
+  // ---------- 历史（恢复会话时渲染；min_offset 从最后 offset+1 起） ----------
+  function loadHistory() {
+    fetch('/api/widget/sessions/' + encodeURIComponent(SID) + '/messages?key=' +
+      encodeURIComponent(KEY) + '&token=' + encodeURIComponent(TOKEN))
+      .then(function (r) { return r.ok ? r.json() : { messages: [] }; })
+      .then(function (d) {
+        var msgs = d.messages || [];
+        var maxOff = 0;
+        msgs.forEach(function (m) {
+          if ((m.event_offset || 0) > maxOff) maxOff = m.event_offset;
+          addMsg({
+            id: m.message_id,
+            role: m.role === 'customer' ? 'customer' : 'agent',
+            content: m.content,
+            senderType: m.sender_type,
+            humanName: m.human_agent_name || '',
+          });
+        });
+        if (P.resumed && msgs.length) setManual(false); // 状态交给后续 SSE 事件修正
+        startSse(msgs.length ? maxOff + 1 : 0);
+      })
+      .catch(function () { startSse(0); });
+  }
+
+  // 新会话欢迎语（本地渲染，不入库）
+  if (!P.resumed && A.welcome) addMsg({ id: null, role: 'agent', content: A.welcome });
+  loadHistory();
+
+  // ---------- 发送 ----------
+  function uuid() {
+    return (crypto.randomUUID && crypto.randomUUID()) ||
+      'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+  function send() {
+    var text = input.value.trim();
+    if (!text) return;
+    input.value = ''; input.style.height = 'auto';
+    btnSend.disabled = true;
+    var reqId = uuid();
+    // 乐观上屏：临时 id 占位登记 seen，POST 响应拿回真实事件 id 后二选一——
+    //   ① SSE 回显还没到：预占真实 id，回显到达时按 id 去重跳过；
+    //   ② SSE 回显先到（竞态）：真实 id 已被渲染，移除乐观条。
+    // 此前乐观条 id=null 不进 seen → SSE 回显必重复渲染（库不重复，纯前端展示问题）。
+    var tempId = 'tmp-' + reqId;
+    var bub = addMsg({ id: tempId, role: 'customer', content: text });
+    fetch('/api/widget/sessions/' + encodeURIComponent(SID) + '/events?key=' +
+      encodeURIComponent(KEY) + '&token=' + encodeURIComponent(TOKEN), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, request_id: reqId, user_name: USER_NAME || null }),
+    }).then(function (r) {
+      if (r.status === 409) { addSys('会话已结束，请刷新页面开始新会话'); return; }
+      if (!r.ok) { addSys('发送失败（HTTP ' + r.status + '），请重试'); return; }
+      return r.json().then(function (ev) {
+        var realId = ev && ev.id;
+        if (!realId) return;
+        if (seen[realId]) {
+          // 竞态②：SSE 已渲染真实条 → 移除乐观条
+          if (bub && bub._row && bub._row.parentNode) bub._row.parentNode.removeChild(bub._row);
+          delete seen[tempId];
+        } else {
+          seen[realId] = true; // ① 预占：SSE 回显将被去重
+        }
+      });
+    }).catch(function () { addSys('网络异常，发送失败'); })
+      .finally(function () { btnSend.disabled = false; input.focus(); });
+  }
+  function addSys(t) {
+    var d = document.createElement('div');
+    d.className = 'sys'; d.textContent = t;
+    col.appendChild(d); scrollBottom(true);
+  }
+
+  btnSend.addEventListener('click', send);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  input.addEventListener('input', function () {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 110) + 'px';
+  });
+})();
+</script>
+</body>
+</html>

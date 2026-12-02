@@ -1,6 +1,6 @@
 /** API 客户端：所有请求走 parlant-agent-server（BFF，开发期经 vite 代理 /api → 8081）。 */
 
-import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, TraceObservation } from './types'
+import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, TraceObservation, WidgetDeployment } from './types'
 import { getRefreshToken, useAuth } from '../store/auth'
 import type { AuthUser } from '../store/auth'
 
@@ -204,6 +204,32 @@ export const sessionsApi = {
     if (token) url += `&access_token=${encodeURIComponent(token)}`
     return url
   },
+}
+
+// ---------- web widget 渠道部署（阶段5 §5.8） ----------
+export interface WidgetUpsertBody {
+  name: string
+  allowed_domains: string[]
+  appearance?: WidgetDeployment['appearance']
+  enabled?: boolean
+}
+export const widgetsApi = {
+  list: (agentId: string) =>
+    request<{ deployments: WidgetDeployment[]; count: number }>(`/api/agents/${agentId}/widgets`),
+  create: (agentId: string, body: WidgetUpsertBody) =>
+    request<WidgetDeployment>(`/api/agents/${agentId}/widgets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  update: (agentId: string, deploymentId: string, body: WidgetUpsertBody) =>
+    request<WidgetDeployment>(`/api/agents/${agentId}/widgets/${deploymentId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  remove: (agentId: string, deploymentId: string) =>
+    request<{ deleted: boolean }>(`/api/agents/${agentId}/widgets/${deploymentId}`, { method: 'DELETE' }),
 }
 
 // ---------- 人工坐席（M2 坐席台，docs/03-production/03-人工转交.md） ----------

@@ -29,6 +29,7 @@ from app.models.chat_session import Base, UserSession
 SOURCE_ONLINE = "online"  # 线上客户正式问答渠道（可多部署渠道）
 SOURCE_SIMULATE = "simulate"  # 模拟对话（web 工作台预览）
 SOURCE_AUTO_SIM = "auto_sim"  # 自动仿真（阶段6）
+SOURCE_WEB_WIDGET = "web_widget"  # web widget 渠道（阶段5 §5.8；deployment_id 关联部署实例）
 
 # 结束原因
 END_NORMAL = "normal"  # 客户/用户主动关闭
@@ -65,6 +66,7 @@ def _row_to_dict(row: UserSession, timeout_seconds: int = 86400) -> dict[str, An
         "human_agent_id": row.human_agent_id,
         "handoff_at": row.handoff_at,
         "returned_at": row.returned_at,
+        "deployment_id": row.deployment_id,
     }
     # 有效性判定（台账侧，不依赖 runtime）
     now = _utcnow()
@@ -127,6 +129,8 @@ class UserSessionRepository:
                 await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN handoff_at DATETIME NULL"))
             if "returned_at" not in cols:
                 await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN returned_at DATETIME NULL"))
+            if "deployment_id" not in cols:
+                await conn.execute(text("ALTER TABLE user_sessions ADD COLUMN deployment_id VARCHAR(64) NULL"))
 
     # ------------------------------------------------------------ 写
     async def create(
@@ -141,6 +145,7 @@ class UserSessionRepository:
         agent_version: str | None = None,
         agent_status: str | None = None,
         initial_variables: dict[str, Any] | None = None,
+        deployment_id: str | None = None,
     ) -> dict[str, Any]:
         now = _utcnow()
         row = UserSession(
@@ -154,6 +159,7 @@ class UserSessionRepository:
             status="active",
             source=source,
             initial_variables=initial_variables,
+            deployment_id=deployment_id,
             created_at=now,
             updated_at=now,
         )

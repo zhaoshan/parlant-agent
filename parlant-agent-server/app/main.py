@@ -33,6 +33,7 @@ from app.authz.middleware import AuthzMiddleware
 from app.boundary import LangfuseClient, RuntimeClient
 from app.config import get_settings
 from app.databases import MongoConnection, MySqlConnection
+from app.middleware.widget_cors import WidgetCorsMiddleware
 from app.repository import (
     AgentDefinitionRepository,
     JourneyLayoutRepository,
@@ -52,6 +53,8 @@ from app.routers import (
     settings_router,
     traces_router,
 )
+from app.repository.widget_deployment_repository import WidgetDeploymentRepository
+from app.routers.widget import widget_admin_router, widget_public_router
 from app.services import AgentDefinitionService, SessionService
 
 
@@ -72,6 +75,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await message_repo.ensure_schema()
     layout_repo = JourneyLayoutRepository(mongo)
     await layout_repo.ensure_indexes()
+    widget_repo = WidgetDeploymentRepository(mongo)
+    await widget_repo.ensure_indexes()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -95,6 +100,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_repository = session_repo
     app.state.message_repository = message_repo
     app.state.journey_layout_repository = layout_repo
+    app.state.widget_deployment_repository = widget_repo
     app.state.runtime_client = runtime_client
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
@@ -124,6 +130,10 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # web widget 渠道（/api/widget/*）跨域放行：必须最后注册（最外层）——Starlette
+    # CORSMiddleware 对未知 Origin 的 preflight 直接 400 短路不下传，内层方案无效。
+    # 固定 ACAO:*（无 credentials），域名访问控制在 init 的 Origin 白名单硬校验。
+    app.add_middleware(WidgetCorsMiddleware)
 
     app.include_router(health_router)
     app.include_router(auth_router)
@@ -136,6 +146,12 @@ def create_app() -> FastAPI:
     app.include_router(settings_router)
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
+    # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）
+    app.include_router(widget_public_router)
+    app.include_router(widget_admin_router)
+    # 注：widget 的 loader.js/frame/demo 静态资源由 parlant-agent-web 托管（public/widget/）——
+    # 部署约束：公网只开 web 一个域名，业务方从 web 域引用 loader；web 域的 /api 反代
+    # 到本服务（管理台本就依赖），frame 与 /api/widget/* 经 web 域同源，零 CORS 保持。
     return app
 
 

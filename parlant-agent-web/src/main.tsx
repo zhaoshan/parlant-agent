@@ -7,6 +7,7 @@ import AppLayout from './components/AppLayout'
 import AuthBootstrap from './components/AuthBootstrap'
 import Build from './pages/Build'
 import Console from './pages/Console'
+import Deploy from './pages/Deploy'
 import Home from './pages/Home'
 import Observability from './pages/Observability'
 import Placeholder from './pages/Placeholder'
@@ -30,10 +31,7 @@ createRoot(document.getElementById('root')!).render(
               path="/skills"
               element={<Placeholder title="技能市场" desc="技能插件的安装、配置与编排（预留 · 规划见 plan/阶段7-技能平台）" backTo="/build" backLabel="返回 Agent 构建" />}
             />
-            <Route
-              path="/deploy"
-              element={<Placeholder title="渠道部署" desc="版本 × 渠道部署矩阵：钉钉 / 飞书 / web widget 接入（预留 · 规划见 plan/阶段5 §5.8）" backTo="/build" backLabel="返回 Agent 构建" />}
-            />
+            <Route path="/deploy" element={<Deploy />} />
             <Route path="/simulate" element={<Simulate />} />
             <Route path="/console" element={<Console />} />
             <Route

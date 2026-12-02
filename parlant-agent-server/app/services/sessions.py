@@ -91,6 +91,7 @@ class SessionService:
         source: str = "online",
         mode: str = "published",
         variables: dict[str, Any] | None = None,
+        deployment_id: str | None = None,
     ) -> dict[str, Any]:
         """转发 runtime 建会话；支持草稿试跑（mode=draft → 独立 @draft 实例，不影响线上）。
 
@@ -143,6 +144,7 @@ class SessionService:
                 title=session.get("title") or title,
                 source=source,
                 initial_variables=await self._build_initial_variables(agent_id, mode, version, variables),
+                deployment_id=deployment_id,
             )
             if mode == "draft":
                 self._draft_sessions[session["id"]] = agent_id

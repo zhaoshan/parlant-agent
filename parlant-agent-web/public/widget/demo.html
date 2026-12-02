@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- web widget 接入演示页（模拟第三方业务站点）。
+     用法：/deploy 页创建部署实例（域名白名单含 localhost）→ URL 加 ?key=pk_xxx 自动注入。
+     dev 直接访问 http://localhost:5173/widget/demo.html（vite 托管 public/）；
+     真实跨源验证：python3 -m http.server 8901 托管本目录，并把下方 loader src 改为 web 域绝对地址。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>某业务站点（widget 接入演示）</title>
+<style>
+  body { margin:0; font-family:-apple-system,"PingFang SC",sans-serif; background:#F3F4F6; color:#1F2937; }
+  .bar { background:#111827; color:#fff; padding:14px 24px; font-size:15px; font-weight:600; }
+  .wrap { max-width:760px; margin:32px auto; padding:0 20px; }
+  .card { background:#fff; border:1px solid #E5E7EB; border-radius:12px; padding:20px 24px; margin-bottom:16px; }
+  h1 { font-size:20px; margin:0 0 8px; }
+  p { font-size:13.5px; line-height:1.8; color:#4B5563; margin:6px 0; }
+  code { background:#F3F4F6; padding:1px 6px; border-radius:4px; font-size:12px; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  input { border:1px solid #D1D5DB; border-radius:8px; padding:7px 10px; font-size:13px; width:260px; }
+  button { border:none; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;
+           background:#4F46E5; color:#fff; }
+  button.ghost { background:#fff; color:#374151; border:1px solid #D1D5DB; }
+</style>
+</head>
+<body>
+  <div class="bar">某业务站点 · 理财产品超市（演示）</div>
+  <div class="wrap">
+    <div class="card">
+      <h1>web widget 接入演示</h1>
+      <p>本页模拟业务方站点：右下角应出现客服气泡（部署实例域名白名单需包含 <code>localhost</code>）。</p>
+      <p>在下方填入 /deploy 页创建的 <code>pk_</code> key，点击"注入 widget"；或直接访问
+        <code>/widget/demo?key=pk_xxx&user=cus_002</code>。</p>
+      <div class="row">
+        <input id="key" placeholder="pk_xxxxxxxxxxxx">
+        <input id="user" placeholder="业务方用户ID（如 cus_002）" value="cus_001">
+        <button id="inject">注入 widget</button>
+        <button class="ghost" id="clear">清会话重来</button>
+      </div>
+      <p id="hint" style="color:#9CA3AF"></p>
+    </div>
+    <div class="card">
+      <h1>产品列表（示意内容）</h1>
+      <p>安享货币 A · 低风险 C1 · 七日年化 2.1%</p>
+      <p>稳健增利 180 天 · 中风险 C3 · 业绩基准 3.4%</p>
+      <p>进取混合精选 · 中高风险 C4 · 权益仓位 60%</p>
+    </div>
+  </div>
+
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var keyInput = document.getElementById('key');
+  var userInput = document.getElementById('user');
+  keyInput.value = q.get('key') || '';
+  if (q.get('user')) userInput.value = q.get('user');
+
+  function inject() {
+    var key = keyInput.value.trim();
+    if (!key) { document.getElementById('hint').textContent = '请先填 pk_ key'; return; }
+    var s = document.createElement('script');
+    s.src = location.origin + '/widget/loader.js';
+    s.dataset.key = key;
+    s.dataset.userId = userInput.value.trim() || 'demo-user';
+    s.dataset.userName = '演示用户' + (userInput.value.trim() || '');
+    document.body.appendChild(s);
+    document.getElementById('hint').textContent =
+      '已注入（key=' + key.slice(0, 10) + '…, user=' + (userInput.value || 'demo-user') + '）';
+  }
+  document.getElementById('inject').addEventListener('click', inject);
+  document.getElementById('clear').addEventListener('click', function () {
+    var key = keyInput.value.trim();
+    if (key) try { localStorage.removeItem('parlant_widget_' + key); } catch (e) {}
+    location.reload();
+  });
+  if (keyInput.value) inject(); // URL 带 key 时自动注入
+})();
+</script>
+</body>
+</html>

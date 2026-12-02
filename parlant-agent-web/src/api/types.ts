@@ -134,6 +134,27 @@ export interface SessionMessage {
   updated_at: string
 }
 
+/** web widget 部署实例（阶段5 §5.8；server widget_deployments） */
+export interface WidgetDeployment {
+  deployment_id: string
+  public_key: string
+  agent_id: string
+  name: string
+  allowed_domains: string[]
+  appearance: {
+    primary_color?: string
+    title?: string
+    subtitle?: string
+    welcome?: string
+    position?: 'right' | 'left'
+  }
+  enabled: boolean
+  created_at: string
+  updated_at: string
+  /** server 组装的嵌入代码（管理台复制用） */
+  embed_code?: string
+}
+
 /** langfuse ObservationV2（server /api/traces/{id} 透传的扁平数组项） */
 export interface TraceObservation {
   id: string

@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8081  # 8080 常被本机 Docker 占用；plan/README 端口规划同步为 8081
 
+    # web widget（阶段5 §5.8）：嵌入代码里 loader.js 的**公网基址**——指向 parlant-agent-web
+    # 的对外域名（widget 静态资源由 web 托管；该域的 /api 需反代到本服务，管理台本就依赖此代理）。
+    # dev 默认 vite 源；生产配 web 公网域名，如 https://agent.example.com
+    widget_public_base_url: str = "http://localhost:5173"
+
     # 下游：parlant-agent-runtime（Parlant REST，仅内网）
     runtime_base_url: str = "http://127.0.0.1:8000"
     runtime_timeout: float = 30.0
