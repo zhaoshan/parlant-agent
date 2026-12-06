@@ -148,9 +148,17 @@ export default function Simulate() {
       const src = ev.source
       const text = ev.data?.message ?? ''
       if (src === 'customer') {
-        setMessages((prev) =>
-          prev.some((m) => m.message_id === ev.id) ? prev : [...prev, msg(ev.id, 'customer', text, null, off, currentUser.user_name)],
-        )
+        setMessages((prev) => {
+          if (prev.some((m) => m.message_id === ev.id)) return prev
+          // SSE 先于 POST 响应到达（弱网常见）：原地认领同文本的乐观副本，消除双显窗口
+          const pi = prev.findIndex((m) => m.role === 'customer' && m.status === 'pending' && m.content === text)
+          if (pi >= 0) {
+            const next = [...prev]
+            next[pi] = { ...next[pi], message_id: ev.id, status: 'completed', event_offset: off }
+            return next
+          }
+          return [...prev, msg(ev.id, 'customer', text, null, off, currentUser.user_name)]
+        })
       } else if (src === 'ai_agent') {
         setMessages((prev) => {
           const idx = prev.findIndex((m) => m.message_id === ev.id)
@@ -195,8 +203,12 @@ export default function Simulate() {
     setInput('')
     const requestId = uuid()
     const tempId = uuid()
-    // 乐观插入客户消息（临时 id；POST 返回真实事件 id 后替换，避免与 SSE 回显重复）
-    setMessages((prev) => [...prev, msg(tempId, 'customer', text, null, offsetRef.current, currentUser.user_name)])
+    // 乐观插入客户消息（临时 id + pending 标记；SSE 回显按 pending+同文本原地认领，
+    // POST 返回真实 id 后兜底对账——双通道乱序下也不出现双显，弱网实测）
+    setMessages((prev) => [
+      ...prev,
+      { ...msg(tempId, 'customer', text, null, offsetRef.current, currentUser.user_name), status: 'pending' },
+    ])
     try {
       const event = await sessionsApi.postEvent(
         activeId,
@@ -205,7 +217,13 @@ export default function Simulate() {
       )
       if (event && typeof (event as { id?: string }).id === 'string') {
         const realId = (event as { id: string }).id
-        setMessages((prev) => prev.map((m) => (m.message_id === tempId ? { ...m, message_id: realId } : m)))
+        // SSE 可能先于 POST 响应到达（独立通道）：真实消息已回显时丢弃乐观副本，
+        // 否则盲目改名会得到两条同 id 消息（2026-12-06 模拟对话/坐席台重复消息根因）
+        setMessages((prev) =>
+          prev.some((m) => m.message_id === realId)
+            ? prev.filter((m) => m.message_id !== tempId)
+            : prev.map((m) => (m.message_id === tempId ? { ...m, message_id: realId, status: 'completed' } : m)),
+        )
       }
     } catch (err) {
       console.error('send failed', err)

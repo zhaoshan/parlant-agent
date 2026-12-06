@@ -108,21 +108,20 @@ export default function Console() {
       } else if (src === 'human_agent' || src === 'human_agent_on_behalf_of_ai_agent') {
         // 本人或其它坐席的人工回复（server 落库时已记 sender_type；SSE 仅做实时渲染）
         const name = ev.data?.participant?.display_name ?? null
-        setMessages((prev) =>
-          prev.some((m) => m.message_id === ev.id)
-            ? prev
-            : [
-                ...prev,
-                makeMsg(
-                  ev.id,
-                  'agent',
-                  text,
-                  off,
-                  src === 'human_agent' ? 'human' : 'ai',
-                  src === 'human_agent' ? name : null,
-                ),
-              ],
-        )
+        const st = src === 'human_agent' ? ('human' as const) : ('ai' as const)
+        setMessages((prev) => {
+          if (prev.some((m) => m.message_id === ev.id)) return prev
+          // SSE 先于 POST 响应到达（弱网常见）：原地认领本人同文本的乐观副本，消除双显窗口
+          const pi = prev.findIndex(
+            (m) => m.role === 'agent' && m.status === 'pending' && m.content === text && m.sender_type === st,
+          )
+          if (pi >= 0) {
+            const next = [...prev]
+            next[pi] = { ...next[pi], message_id: ev.id, status: 'completed', event_offset: off, human_agent_name: st === 'human' ? name : null }
+            return next
+          }
+          return [...prev, makeMsg(ev.id, 'agent', text, off, st, st === 'human' ? name : null)]
+        })
       }
     }
     esRef.current = es
@@ -197,10 +196,11 @@ export default function Console() {
     setInput('')
     const requestId = uuid()
     const tempId = uuid()
-    // 乐观插入（sender_type 按当前模式；POST 返回真实事件 id 后替换）
+    // 乐观插入（sender_type 按当前模式 + pending 标记；SSE 回显按 pending+同文本原地认领，
+    // POST 返回真实 id 后兜底对账——双通道乱序下也不出现双显，与 Simulate 同款）
     setMessages((prev) => [
       ...prev,
-      makeMsg(tempId, 'agent', text, offsetRef.current, explicit ? 'human' : 'ai', explicit ? currentUser.user_name : null),
+      { ...makeMsg(tempId, 'agent', text, offsetRef.current, explicit ? 'human' : 'ai', explicit ? currentUser.user_name : null), status: 'pending' },
     ])
     try {
       const event = await sessionsApi.postEvent(
@@ -214,7 +214,13 @@ export default function Console() {
       )
       if (event && typeof (event as { id?: string }).id === 'string') {
         const realId = (event as { id: string }).id
-        setMessages((prev) => prev.map((m) => (m.message_id === tempId ? { ...m, message_id: realId } : m)))
+        // SSE 可能先于 POST 响应到达（独立通道）：真实消息已回显时丢弃乐观副本，
+        // 否则盲目改名会得到两条同 id 消息（与 Simulate 同款竞态，2026-12-06 修）
+        setMessages((prev) =>
+          prev.some((m) => m.message_id === realId)
+            ? prev.filter((m) => m.message_id !== tempId)
+            : prev.map((m) => (m.message_id === tempId ? { ...m, message_id: realId, status: 'completed' } : m)),
+        )
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '发送失败')
