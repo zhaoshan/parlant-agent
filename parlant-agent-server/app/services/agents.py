@@ -123,8 +123,9 @@ class AgentDefinitionService:
         if strict and await self._repo.exists(agent_id):
             raise ValueError(f"agent_id '{agent_id}' 已存在，不能重复创建")
         await self._check_cross_agent_id_conflicts(agent_id, data)
-        # 归一化：删掉所有其它 draft 版本，只留当前槽
-        await self._repo.delete_versions_by_status(agent_id, STATUS_DRAFT)
+        # 归一化：只删历史遗留的其它 draft 文档，保留当前槽位原地更新——
+        # 全删会让 repo.save 重建文档，created_at 被每次保存重置、updated_at 恒等于 created_at
+        await self._repo.delete_versions_by_status(agent_id, STATUS_DRAFT, exclude_version=self.DRAFT_VERSION)
         return await self._repo.save(agent_id, data, self.DRAFT_VERSION, created_by=created_by,
                                      status=STATUS_DRAFT)
 

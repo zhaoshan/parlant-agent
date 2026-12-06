@@ -83,9 +83,19 @@ class AgentDefinitionRepository:
         res = await self._col.delete_one({"agent_id": agent_id, "version": version})
         return res.deleted_count > 0
 
-    async def delete_versions_by_status(self, agent_id: str, status: str) -> int:
-        """按状态批量删除（用于"每 agent 只有一个 draft"的归一化）。"""
-        res = await self._col.delete_many({"agent_id": agent_id, "status": status})
+    async def delete_versions_by_status(
+        self, agent_id: str, status: str, exclude_version: str | None = None
+    ) -> int:
+        """按状态批量删除（用于"每 agent 只有一个 draft"的归一化）。
+
+        `exclude_version`：排除的槽位（保存草稿时传当前 draft 槽）——此前全删会把当前
+        槽位文档一并删掉，repo.save 再 upsert 出全新文档，created_at/updated_at 每次
+        保存都被重置为同一时刻（updated_at 看起来"从不更新"，创建时间也丢失）。
+        """
+        query: dict[str, Any] = {"agent_id": agent_id, "status": status}
+        if exclude_version:
+            query["version"] = {"$ne": exclude_version}
+        res = await self._col.delete_many(query)
         return res.deleted_count
 
     async def delete_agent_all(self, agent_id: str) -> int:
