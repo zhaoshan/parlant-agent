@@ -72,6 +72,9 @@ class GatewayProvider:
                 self.jwks_url,
                 cache_keys=True,
                 lifespan=300,  # kid 缓存留存秒；未知 kid 会回源重拉，换轮天然兼容
+                # Cloudflare 按 UA 拦 bot：urllib 默认 Python-urllib/x.y 必 403
+                # （2026-12-06 实测 iam.cloud-agent.top），自定义 UA 放行。
+                headers={"User-Agent": "parlant-agent-server/1.0"},
             )
         return self._client
 
