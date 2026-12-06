@@ -37,6 +37,7 @@ from app.patches.do_generate import install_litellm_patches
 from app.patches.eval_model_split import install_eval_model_split
 from app.patches.journey_eval_braces import install_journey_eval_braces_patches
 from app.patches.journey_hash_stable import install_stable_journey_hash
+from app.patches.plugin_client_proxy import install_plugin_client_no_proxy
 from app.extensions.observability.langfuse_otel import configure_langfuse_otel
 
 
@@ -51,6 +52,7 @@ def install_runtime_patches() -> None:
     install_stable_journey_hash()     # 旅程评估稳定哈希（跨重启命中缓存）
     install_eval_model_split()        # 评估/对话模型分流（EVAL_LITELLM_*）+ 模型护栏
     install_journey_eval_braces_patches()  # 旅程评估生成条件含 {var} 致父节点 prompt format KeyError（agent-167c28 实测）
+    install_plugin_client_no_proxy()  # 插件工具客户端 trust_env=False（系统代理劫持 127.0.0.1:8818 致 ConnectError）
     install_litellm_patches()         # DeepSeek 关 reasoning（按 provider 路由）+ gen_ai span
 
 
