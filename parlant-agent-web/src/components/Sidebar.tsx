@@ -4,6 +4,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { agentsApi } from '../api/client'
 import { useApp } from '../store/app'
 import { useAuth } from '../store/auth'
+import { useTenant } from '../hooks/useTenant'
 import { AutoIcon, BuildIcon, ChatIcon, DeployIcon, GearIcon, HeadsetIcon, MarketIcon, PulseIcon } from './Icons'
 
 const NAV = [
@@ -24,6 +25,7 @@ export default function Sidebar() {
   const { agents, currentAgent, setAgents, setCurrentAgent } = useApp()
   const user = useAuth((s) => s.user)
   const clearAuth = useAuth((s) => s.clearAuth)
+  const { tenantName } = useTenant()
   const [menuOpen, setMenuOpen] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
 
@@ -155,20 +157,27 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div className="flex items-center gap-2 border-t border-[var(--line)] px-4 py-2.5 text-[11.5px] text-[var(--muted)]">
-        <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
-        <span className="min-w-0 flex-1 truncate">server · v3.3.1</span>
+      <div className="border-t border-[var(--line)] p-2.5">
+        <div className="mb-1.5 flex items-center gap-2 px-1.5 text-[11.5px] text-[var(--muted)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
+          <span className="min-w-0 flex-1 truncate">server · v3.3.1</span>
+        </div>
+        {/* 退出登录：整宽按钮（此前只是状态行角落的小字，太隐蔽） */}
         <button
-          className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink-2)]"
+          className="flex w-full items-center gap-2 rounded-md border border-[var(--line-strong)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ink-2)] transition hover:border-[#FCA5A5] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
           onClick={() => {
             clearAuth()
             // 整页回 '/'：AuthBootstrap 重新分流（dev→直进 / gateway→跳 IAM hub 重新登录）
             window.location.href = '/'
           }}
-          title={`退出登录（${user?.user_name ?? '未登录'}）`}
+          title={`退出登录（${tenantName}${user?.user_name ? ` · ${user.user_name}` : ''}）`}
         >
-          <span className="max-w-24 truncate">{user?.user_name ?? '—'}</span>
-          <span>退出</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
+          </svg>
+          {/* 展示租户名称（user_name 在 IAM token 里常缺省、会回落成 ID）；用户名挪到 tooltip */}
+          <span className="min-w-0 flex-1 truncate text-left">{tenantName}</span>
+          <span>退出登录</span>
         </button>
       </div>
     </aside>

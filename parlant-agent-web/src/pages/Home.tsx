@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { agentsApi } from '../api/client'
 import type { AgentInfo } from '../api/types'
 import CreateDialog from '../components/CreateDialog'
+import TenantMenu from '../components/TenantMenu'
 import ImportDialog from '../components/ImportDialog'
 import { useApp } from '../store/app'
 import { agentLabel } from '../utils/agent'
@@ -62,7 +63,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
-      {/* 顶部品牌栏 */}
+      {/* 顶部品牌栏：左品牌，右 = 当前租户 + 切换菜单；导入/创建按钮已下放至列表上方 */}
       <header className="sticky top-0 z-10 flex h-14 items-center border-b border-[var(--line)] bg-[var(--surface)] px-7">
         <div className="flex items-center gap-2.5">
           <div className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--primary)] text-sm font-bold text-white">P</div>
@@ -71,19 +72,8 @@ export default function Home() {
             <div className="text-[10.5px] text-[var(--muted)]">Agent 工作台 · 首页</div>
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
-          <button
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
-            onClick={() => setImportOpen(true)}
-          >
-            导入 JSON
-          </button>
-          <button
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[#4338CA]"
-            onClick={() => setCreateOpen(true)}
-          >
-            ＋ 创建 Agent
-          </button>
+        <div className="ml-auto">
+          <TenantMenu />
         </div>
       </header>
 
@@ -121,8 +111,22 @@ export default function Home() {
               {f === 'all' ? '全部' : f === 'published' ? '已发布' : '草稿'}
             </button>
           ))}
-          <div className="ml-auto text-[12px] text-[var(--ink-2)]">
-            共 <b className="mono text-[var(--ink)]">{agents.length}</b> 个 Agent
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-[12px] text-[var(--ink-2)]">
+              共 <b className="mono text-[var(--ink)]">{agents.length}</b> 个 Agent
+            </span>
+            <button
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+              onClick={() => setImportOpen(true)}
+            >
+              导入 JSON
+            </button>
+            <button
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[#4338CA]"
+              onClick={() => setCreateOpen(true)}
+            >
+              ＋ 创建 Agent
+            </button>
           </div>
         </div>
 

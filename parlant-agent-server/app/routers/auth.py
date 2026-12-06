@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import base64
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
@@ -123,6 +123,76 @@ async def refresh(body: RefreshBody) -> LoginResponse:
         raise HTTPException(resp.status_code, detail or f"IAM 返回 {resp.status_code}")
     data = resp.json()
     payload = data.get("data") or data  # IAM 统一信封：透出 data（兼容未套信封响应）
+    token = payload.get("access_token") or payload.get("token")
+    if not token:
+        raise HTTPException(502, "IAM 返回成功但缺 access_token")
+    return LoginResponse(
+        access_token=token,
+        token_type=payload.get("token_type") or "bearer",
+        expires_in=payload.get("expires_in"),
+        user=payload.get("user") or None,
+        refresh_token=payload.get("refresh_token"),
+    )
+
+
+def _iam_auth_base() -> str:
+    """从 iam_token_url 推导 IAM `/api/v1/auth` 基座（与 /refresh 同款推导）。"""
+    settings = get_settings()
+    if not settings.iam_token_url:
+        return ""
+    return settings.iam_token_url.rstrip("/").rsplit("/token", 1)[0]
+
+
+async def _forward_iam(method: str, url: str, authorization: str, json_body: dict | None = None) -> dict:
+    """转发 IAM 认证端点：Bearer 原样透传（验签在 IAM JwtAuth），统一信封拆 data。"""
+    if not url:
+        raise HTTPException(503, "IAM 未配置（缺 IAM_TOKEN_URL）：无法调用租户端点")
+    async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:  # trust_env=False：CLAUDE.md §5.4
+        try:
+            resp = await client.request(method, url, headers={"Authorization": authorization}, json=json_body)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"IAM 不可达：{type(exc).__name__}: {exc}") from None
+    if resp.status_code != 200:
+        detail: str | None = None
+        try:
+            err = resp.json()
+            detail = err.get("detail") or err.get("message") or err.get("error")
+        except ValueError:
+            pass
+        raise HTTPException(resp.status_code, detail or f"IAM 返回 {resp.status_code}")
+    data = resp.json()
+    return data.get("data") or data
+
+
+@router.get("/memberships")
+async def memberships(request: Request) -> dict[str, Any]:
+    """当前用户的租户成员列表（BFF 转发 IAM `GET /memberships`）：首页租户切换菜单的数据源。
+
+    位于 `/api/auth` 白名单内（中间件免认证），但 IAM 侧 JwtAuth 仍验 Bearer——
+    token 由 request() 客户端自动附带、此处原样透传；未带/无效 token 由 IAM 401 原样转发。
+    """
+    base = _iam_auth_base()
+    return await _forward_iam("GET", f"{base}/memberships" if base else "", request.headers.get("authorization", ""))
+
+
+class SwitchTenantBody(BaseModel):
+    membership_id: str
+
+
+@router.post("/switch-tenant", response_model=LoginResponse)
+async def switch_tenant(body: SwitchTenantBody, request: Request) -> LoginResponse:
+    """租户切换（BFF 转发 IAM `POST /switch-tenant`）：用目标 membership 重签新 access+refresh。
+
+    令牌仍单租户语义（IAM docs/04 §3.4）：切换 = 重签，非多租户令牌。前端拿到新 token 后
+    整页回 '/'，各页面数据（Agent 列表按租户隔离）自然以新租户重取。
+    """
+    base = _iam_auth_base()
+    payload = await _forward_iam(
+        "POST",
+        f"{base}/switch-tenant" if base else "",
+        request.headers.get("authorization", ""),
+        {"membership_id": body.membership_id},
+    )
     token = payload.get("access_token") or payload.get("token")
     if not token:
         raise HTTPException(502, "IAM 返回成功但缺 access_token")

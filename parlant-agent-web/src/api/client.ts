@@ -77,6 +77,28 @@ export const authApi = {
     }),
   /** 当前认证模式（公开，AuthBootstrap 启动分流用）：dev→直进 / gateway→跳 hub */
   mode: () => request<{ mode: string; dev_user?: string; hub_base?: string }>('/api/auth/mode'),
+  /** 当前用户的租户成员列表（BFF 转发 IAM）：首页租户切换菜单数据源 */
+  memberships: () => request<{ memberships: MembershipInfo[]; count: number }>('/api/auth/memberships'),
+  /** 租户切换（BFF 转发 IAM 重签）：返回新 access+refresh，前端整页回 '/' 生效 */
+  switchTenant: (membership_id: string) =>
+    request<{ access_token: string; refresh_token?: string | null; user?: AuthUser }>('/api/auth/switch-tenant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ membership_id }),
+    }),
+}
+
+/** IAM 成员列表行（/api/auth/memberships；字段对齐 MembershipMenuService.listForMenu） */
+export interface MembershipInfo {
+  membership_id: string
+  tenant_id?: string
+  tenant_name?: string
+  tenant_code?: string
+  tenant_type?: string
+  roles?: string[]
+  is_owner?: boolean
+  is_current?: boolean
+  membership_status?: string
 }
 
 // ---------- Agent ----------
