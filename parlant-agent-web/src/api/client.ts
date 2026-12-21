@@ -1,5 +1,6 @@
 /** API 客户端：所有请求走 parlant-agent-server（BFF，开发期经 vite 代理 /api → 8081）。 */
 
+import type { BuiltinToolInfo } from './agentDefinition'
 import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, TraceObservation, WidgetDeployment } from './types'
 import { getRefreshToken, useAuth } from '../store/auth'
 import type { AuthUser } from '../store/auth'
@@ -150,6 +151,12 @@ export const agentsApi = {
       `/api/agents/${id}/delete`,
       { method: 'DELETE' },
     ),
+}
+
+// ---------- 工具目录（runtime 内置工具候选，Tools 编辑器用） ----------
+export const toolsApi = {
+  builtin: () =>
+    request<{ tools: BuiltinToolInfo[]; runtime_unreachable?: boolean }>('/api/tools/builtin'),
 }
 
 // ---------- 设置 ----------

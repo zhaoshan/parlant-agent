@@ -20,6 +20,7 @@ from parlant.core.journeys import JourneyStore
 from parlant.core.relationships import RelationshipStore
 
 from app.services import eval_status
+from app.services.builtin_tools import clear_agent_tool_configs
 
 
 class AgentUnloader:
@@ -36,6 +37,7 @@ class AgentUnloader:
 
     async def delete_entities(self, agent_id: str) -> None:
         """删 agent 及所有子实体（指南/旅程/术语/变量/话术）。"""
+        clear_agent_tool_configs(agent_id)  # 工具级配置同步清理（重载时 builder 会重新登记）
         container = self._server.container
         tag_id = _Tag.for_agent_id(p.AgentId(agent_id)).id
 

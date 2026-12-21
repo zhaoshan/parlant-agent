@@ -1,6 +1,7 @@
 /** 简单实体表格模块：变量 / 术语表 / 预设话术 / 工具 / 检索器 —— 表格 + 行内编辑面板。 */
-import { useState, type ReactNode } from 'react'
-import type { CannedResponseDef, GlossaryTermDef, RetrieverDef, ToolDef, VariableDef } from '../../api/agentDefinition'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { BuiltinToolInfo, CannedResponseDef, GlossaryTermDef, RetrieverDef, ToolDef, VariableDef } from '../../api/agentDefinition'
+import { toolsApi } from '../../api/client'
 import { useBuild } from '../../store/build'
 import { ChipsInput, F, Select, Switch, TextInput } from './fields'
 
@@ -261,6 +262,19 @@ export function Tools() {
   const { definition, update, selectedId, setSelected } = useBuild()
   const rows = definition?.tools?.tools ?? []
   const setRows = (fn: (a: ToolDef[]) => ToolDef[]) => update((d) => (d.tools!.tools = fn(d.tools!.tools ?? [])))
+  // 内置工具目录：runtime @p.tool 定义是唯一事实源（GET /api/tools/builtin）——
+  // builtin 来源不再手写定义，而是从目录选（选中带出描述/Schema/超时/consequential）
+  const [catalog, setCatalog] = useState<BuiltinToolInfo[]>([])
+  const [catalogError, setCatalogError] = useState(false)
+  useEffect(() => {
+    toolsApi
+      .builtin()
+      .then((r) => {
+        setCatalog(r.tools ?? [])
+        setCatalogError(Boolean(r.runtime_unreachable))
+      })
+      .catch(() => setCatalogError(true))
+  }, [])
   return (
     <TableView<ToolDef>
       title="工具"
@@ -280,12 +294,105 @@ export function Tools() {
       ]}
       renderEditor={(t) => {
         const set = (patch: Partial<ToolDef>) => setRows((a) => a.map((x) => (x.id === t.id ? { ...x, ...patch } : x)))
+        const isBuiltin = t.source === 'builtin'
+        // 内置工具：id 即内置工具名（定义引用按 id → resolve_tool 按名命中 BUILTIN_TOOLS）
+        const usedByOthers = new Set(rows.filter((r) => r.id !== t.id).map((r) => r.id))
+        const candidates = catalog.filter((b) => !usedByOthers.has(b.name))
+        // 当前值不在目录（旧定义 / runtime 不可达）时仍要能显示出来
+        const currentMissing = Boolean(t.name) && !candidates.some((b) => b.name === t.name)
+        const builtinOptions = [
+          {
+            value: '',
+            label: catalog.length
+              ? '— 选择内置工具 —'
+              : catalogError
+                ? '内置工具目录不可用（runtime 未连接）'
+                : '加载中…',
+          },
+          ...(currentMissing ? [{ value: t.name, label: t.name }] : []),
+          ...candidates.map((b) => ({ value: b.name, label: b.name })),
+        ]
+        const pickBuiltin = (name: string) => {
+          const info = catalog.find((b) => b.name === name)
+          if (!info) return
+          setRows((a) =>
+            a.map((x) =>
+              x.id === t.id
+                ? {
+                    ...x,
+                    id: info.name,
+                    name: info.name,
+                    type: 'builtin',
+                    description: info.description,
+                    input_schema: info.input_schema,
+                    input_fields: info.input_fields,
+                    timeout_seconds: info.timeout_seconds,
+                    consequential: info.consequential,
+                    // 换工具时清掉旧工具的工具级配置（如 tavily api_key）；同工具重选保留
+                    config: x.name === info.name ? x.config : {},
+                  }
+                : x,
+            ),
+          )
+          setSelected(info.name) // 行 id 随内置名变化，选中态同步跟过去
+        }
+        // 当前选中内置工具的配置字段（如 tavily_search → api_key），值存 t.config
+        const selectedBuiltin = isBuiltin ? catalog.find((b) => b.name === t.name) : undefined
+        const configFields = selectedBuiltin?.config_fields ?? []
+        const configValues: Record<string, string> = t.config && typeof t.config === 'object' ? t.config : {}
+        const switchSource = (src: string) => {
+          if (src === 'builtin') {
+            // 切到内置：清掉 remote 的名称/请求配置，等待从内置工具列表中选择
+            setRows((a) =>
+              a.map((x) =>
+                x.id === t.id
+                  ? { ...x, source: 'builtin', type: 'builtin', name: '', method: undefined, url: '' }
+                  : x,
+              ),
+            )
+            return
+          }
+          // 切回 remote：重抽行 id（若旧 id 是内置名，remote 注册会被 resolve_tool 的
+          // 内置优先遮蔽、且可能与其它行相撞），名称归用户手填
+          const freshId = uniqueGid('tool', rows.map((r) => r.id))
+          setRows((a) =>
+            a.map((x) => (x.id === t.id ? { ...x, id: freshId, source: 'remote', type: 'http', name: '' } : x)),
+          )
+          setSelected(freshId)
+        }
         return (
           <div className="flex flex-col gap-4">
-            <F label="名称（builtin 只读）">
-              <TextInput mono value={t.name} readOnly={t.source === 'builtin'} onChange={(x) => set({ name: x })} />
+            <F label="来源">
+              <Select
+                value={t.source ?? 'remote'}
+                onChange={switchSource}
+                options={[{ value: 'remote', label: 'remote 远程服务' }, { value: 'builtin', label: 'builtin 内置' }]}
+              />
             </F>
-            <F label="来源"><Select value={t.source ?? 'remote'} onChange={(x) => set({ source: x as ToolDef['source'] })} options={[{ value: 'remote', label: 'remote 远程服务' }, { value: 'builtin', label: 'builtin 内置' }]} /></F>
+            {isBuiltin ? (
+              <F label="名称（内置工具）" hint="从列表选择，自动带出该工具的全部定义">
+                <Select value={t.name} onChange={pickBuiltin} options={builtinOptions} />
+              </F>
+            ) : (
+              <F label="名称">
+                <TextInput mono value={t.name} onChange={(x) => set({ name: x })} />
+              </F>
+            )}
+            {isBuiltin && configFields.length > 0 && (
+              <div className="flex flex-col gap-3 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
+                <div className="text-[11.5px] font-medium text-[var(--ink-2)]">工具配置</div>
+                {configFields.map((cf) => (
+                  <F key={cf.name} label={cf.label || cf.name} hint={cf.required ? '必填' : undefined} tip={cf.desc}>
+                    <TextInput
+                      mono
+                      value={configValues[cf.name] ?? ''}
+                      placeholder={cf.placeholder}
+                      onChange={(x) => set({ config: { ...configValues, [cf.name]: x } })}
+                    />
+                  </F>
+                ))}
+              </div>
+            )}
             {t.source === 'remote' && (
               <>
                 <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[11px] leading-relaxed text-[var(--primary)]">
@@ -303,13 +410,13 @@ export function Tools() {
                 </F>
               </>
             )}
-            <F label="描述"><TextInput rows={2} value={t.description ?? ''} onChange={(x) => set({ description: x })} /></F>
-            <F label="入参 Schema（JSON）" hint="参数约束">
-              <TextInput rows={6} mono value={JSON.stringify(t.input_schema ?? {}, null, 2)} onChange={(x) => { try { set({ input_schema: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
+            <F label="描述" hint={isBuiltin ? '来自 runtime 工具定义（只读）' : undefined}><TextInput rows={2} value={t.description ?? ''} readOnly={isBuiltin} onChange={(x) => set({ description: x })} /></F>
+            <F label="入参 Schema（JSON）" hint={isBuiltin ? '来自 runtime 工具定义（只读）' : '参数约束'}>
+              <TextInput rows={6} mono readOnly={isBuiltin} value={JSON.stringify(t.input_schema ?? {}, null, 2)} onChange={(x) => { try { set({ input_schema: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
             </F>
-            <F label="超时（秒）"><TextInput mono value={String(t.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} /></F>
+            <F label="超时（秒）"><TextInput mono readOnly={isBuiltin} value={String(t.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} /></F>
             <F label="重要结果 Consequential" hint="命中后重新评估指南">
-              <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={(x) => set({ consequential: x })} /><span className="text-[12px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
+              <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={isBuiltin ? undefined : (x) => set({ consequential: x })} /><span className="text-[12px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
             </F>
           </div>
         )
@@ -339,30 +446,52 @@ export function Retrievers() {
         { key: 'type', header: '类型', render: (r) => <span className="mono text-[11px]">{r.type}</span> },
         { key: 'endpoint', header: 'Endpoint', render: (r) => <span className="line-clamp-1 max-w-[200px] text-[var(--muted)]">{r.endpoint || '—'}</span> },
         { key: 'topk', header: 'Top-K', render: (r) => <span className="mono text-[11px]">{r.top_k ?? '—'}</span> },
+        { key: 'status', header: '状态', render: (r) => <span className={r.status === 'inactive' ? 'text-[var(--muted)]' : 'text-[var(--success)]'}>{r.status ?? 'active'}{r.global === false ? ' · 按引用' : ''}</span> },
       ]}
       renderEditor={(r) => {
         const set = (patch: Partial<RetrieverDef>) => setRows((a) => a.map((x) => (x.id === r.id ? { ...x, ...patch } : x)))
+        const configured = Boolean(r.endpoint?.trim() && (r.dataset_ids ?? []).length)
         return (
           <div className="flex flex-col gap-4">
             <F label="名称"><TextInput value={r.title} onChange={(x) => set({ title: x })} /></F>
-            <F label="类型"><TextInput mono value={r.type ?? ''} onChange={(x) => set({ type: x })} /></F>
+            <F label="类型" hint="RAGFlow HTTP 检索"><TextInput mono value={r.type ?? ''} onChange={(x) => set({ type: x })} /></F>
             <F label="描述"><TextInput rows={2} value={r.description ?? ''} onChange={(x) => set({ description: x })} /></F>
-            <F label="连接配置">
-              <div className="flex flex-col gap-2">
-                <TextInput value={r.endpoint ?? ''} onChange={(x) => set({ endpoint: x })} placeholder="Endpoint" />
-                <TextInput value={r.collection ?? ''} onChange={(x) => set({ collection: x })} placeholder="Collection" />
-              </div>
+            <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[11px] leading-relaxed text-[var(--primary)]">
+              ragflow_http = RAGFlow 知识库检索（POST <span className="mono">{'{endpoint}'}/retrieval</span>，question=客户本轮消息）：
+              检索结果以 tool event 注入回复生成的 STAGED EVENTS。需配置 Endpoint + API Key + 数据集 ID。
+            </div>
+            <F label="RAGFlow Endpoint" hint="API 基址，如 http://localhost/api/v1">
+              <TextInput mono value={r.endpoint ?? ''} onChange={(x) => set({ endpoint: x })} placeholder="http://localhost/api/v1" />
             </F>
+            <F label="API Key" hint="ragflow-xxx；留空回退 runtime 环境变量 RAGFLOW_API_KEY">
+              <TextInput mono value={r.api_key ?? ''} onChange={(x) => set({ api_key: x })} placeholder="ragflow-..." />
+            </F>
+            <F label="数据集 IDs（datasets）" hint="RAGFlow 知识库 ID，可填多个；必填">
+              <ChipsInput value={r.dataset_ids ?? []} onChange={(x) => set({ dataset_ids: x })} placeholder="输入知识库 ID 回车/逗号分隔" />
+            </F>
+            <F label="限定文档 IDs（可选）" hint="document_ids：只在这些文档内检索">
+              <ChipsInput value={r.document_ids ?? []} onChange={(x) => set({ document_ids: x })} placeholder="留空 = 整个数据集" />
+            </F>
+            {!configured && (
+              <div className="text-[11px] text-[var(--warning)]">未配置完整（缺 Endpoint 或数据集 IDs）→ 加载时跳过、不生效</div>
+            )}
             <F label="检索参数">
               <div className="grid grid-cols-2 gap-2">
-                <TextInput mono value={String(r.top_k ?? '')} onChange={(x) => set({ top_k: Number(x) || 0 })} placeholder="top_k" />
-                <TextInput mono value={String(r.min_score ?? '')} onChange={(x) => set({ min_score: x ? Number(x) : null })} placeholder="min_score" />
+                <TextInput mono value={String(r.top_k ?? '')} onChange={(x) => set({ top_k: Number(x) || 0 })} placeholder="top_k（返回条数）" />
+                <TextInput mono value={String(r.min_score ?? '')} onChange={(x) => set({ min_score: x ? Number(x) : null })} placeholder="min_score（相似度阈值）" />
                 <TextInput mono value={String(r.fetch_limit ?? '')} onChange={(x) => set({ fetch_limit: Number(x) || 0 })} placeholder="fetch_limit" />
                 <TextInput mono value={String(r.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} placeholder="timeout(s)" />
+                <TextInput mono value={String(r.min_query_length ?? '')} onChange={(x) => set({ min_query_length: Number(x) || 0 })} placeholder="min_query_length（最小提问长度）" />
+              </div>
+            </F>
+            <F label="全局检索 Global" hint="开启 = Agent 级（每轮客户消息自动检索，与准备迭代并行）；关闭 = 仅按引用挂载（后续支持）">
+              <div className="flex items-center gap-2">
+                <Switch checked={r.global !== false} onChange={(x) => set({ global: x })} />
+                <span className="text-[12px] text-[var(--ink-2)]">{r.global !== false ? '全局（每轮自动）' : '仅按引用'}</span>
               </div>
             </F>
             <F label="状态">
-              <Select value={r.status ?? 'active'} onChange={(x) => set({ status: x })} options={[{ value: 'active', label: 'active' }, { value: 'inactive', label: 'inactive' }]} />
+              <Select value={r.status ?? 'active'} onChange={(x) => set({ status: x })} options={[{ value: 'active', label: 'active（生效）' }, { value: 'inactive', label: 'inactive（停用）' }]} />
             </F>
           </div>
         )

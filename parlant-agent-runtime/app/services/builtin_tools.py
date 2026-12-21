@@ -35,6 +35,47 @@ def set_runtime_services(container: Any) -> None:
 # (agent_id, session_id) -> 当前节点访问次数。单进程开发期够用；多进程需换 Redis 等。
 _counters: dict[tuple[str, str], int] = {}
 
+# 工具级配置：{(agent_id, 工具名): {配置项}}——load 时由 builder 从 definition.tools[].config
+# 登记（按 agent 实例 id，含 @draft/@版本 后缀）；内置工具 @p.tool 是全局共享的 ToolEntry，
+# 无法按 agent 闭包捕获配置，故在调用期经 ToolContext.agent_id 查表。
+_tool_configs: dict[tuple[str, str], dict[str, Any]] = {}
+
+# 各内置工具的配置字段描述（编辑器按此渲染输入项；catalog 下发给前端）。
+BUILTIN_TOOL_CONFIG_FIELDS: dict[str, list[dict[str, Any]]] = {
+    "tavily_search": [
+        {
+            "name": "api_key",
+            "label": "Tavily API Key",
+            "required": True,
+            "secret": True,
+            "placeholder": "tvly-...",
+            "desc": "Tavily 联网搜索密钥；未填时回退 runtime 环境变量 TAVILY_API_KEY",
+        },
+    ],
+}
+
+
+def set_agent_tool_configs(agent_id: str, tools: list[Any]) -> None:
+    """登记某 agent 实例的工具级配置（load 时调用；同 agent_id 先清后写，重载即替换）。"""
+    for key in [k for k in _tool_configs if k[0] == agent_id]:
+        _tool_configs.pop(key, None)
+    for t in tools:
+        cfg = getattr(t, "config", None)
+        if not isinstance(cfg, dict) or not cfg:
+            continue
+        name = getattr(t, "name", "") or getattr(t, "id", "")
+        if name:
+            _tool_configs[(agent_id, name)] = dict(cfg)
+        tool_id = getattr(t, "id", "")
+        if tool_id and tool_id != name:
+            _tool_configs[(agent_id, tool_id)] = dict(cfg)
+
+
+def clear_agent_tool_configs(agent_id: str) -> None:
+    """清除某 agent 实例的工具级配置（卸载/重载前清理）。"""
+    for key in [k for k in _tool_configs if k[0] == agent_id]:
+        _tool_configs.pop(key, None)
+
 
 def _log(msg: str) -> None:
     """内置工具调用日志（print 直出 runtime 终端，便于验证）。"""
@@ -144,10 +185,17 @@ async def variable_update(
 @p.tool
 async def tavily_search(context: p.ToolContext, query: str) -> p.ToolResult:
     """Search the web using Tavily and return concise result snippets."""
-    api_key = os.environ.get("TAVILY_API_KEY")
+    # 工具级配置优先（定义层 tools[].config.api_key），回退 runtime 环境变量 TAVILY_API_KEY
+    cfg = _tool_configs.get((context.agent_id, "tavily_search")) or {}
+    api_key = str(cfg.get("api_key") or "").strip() or os.environ.get("TAVILY_API_KEY")
     if not api_key:
         _log(f"tavily_search: [{_ctx(context)}] query={query!r} -> TAVILY_API_KEY 未配置")
-        return p.ToolResult(data={"error": "TAVILY_API_KEY 未配置", "results": []})
+        return p.ToolResult(
+            data={
+                "error": "TAVILY_API_KEY 未配置（在工具配置中填写 api_key，或设置 runtime 环境变量 TAVILY_API_KEY）",
+                "results": [],
+            }
+        )
     try:
         import httpx
 
@@ -224,3 +272,62 @@ def resolve_tool(name: str) -> Any:
     from app.services.http_tools import resolve_remote_tool
 
     return resolve_remote_tool(name)
+
+
+def builtin_tool_catalog() -> list[dict[str, Any]]:
+    """内置工具目录（定义层「工具」编辑器 builtin 来源的候选 + 定义）。
+
+    从 @p.tool 装饰产物（ToolEntry.tool）序列化——**runtime 代码是内置工具定义的
+    唯一事实源**，定义层手写描述/schema 会与实现漂移；编辑器选内置工具即带出本目录
+    的定义（id/name = 内置工具名 = BUILTIN_TOOLS 键，resolve_tool 按名命中）。
+    description 取 docstring 首段（实现细节说明留在代码里，不灌给 LLM）。
+    """
+    catalog: list[dict[str, Any]] = []
+    for name, entry in BUILTIN_TOOLS.items():
+        tool = entry.tool
+        required = list(tool.required or [])
+        properties: dict[str, Any] = {}
+        fields: list[dict[str, Any]] = []
+        for pname, descriptor_pair in (tool.parameters or {}).items():
+            descriptor: dict[str, Any] = (
+                descriptor_pair[0] if isinstance(descriptor_pair, tuple) else descriptor_pair
+            )
+            ptype = str(descriptor.get("type") or "string")
+            prop: dict[str, Any] = {"type": ptype}
+            if ptype == "array" and descriptor.get("item_type"):
+                prop["items"] = {"type": str(descriptor["item_type"])}
+            if descriptor.get("enum"):
+                prop["enum"] = list(descriptor["enum"])
+            desc = str(descriptor.get("description") or "")
+            if desc:
+                prop["description"] = desc
+            properties[pname] = prop
+            fields.append(
+                {
+                    "name": pname,
+                    "type": ptype,
+                    "required": pname in required,
+                    "desc": desc,
+                }
+            )
+        schema: dict[str, Any] = {
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": False,
+        }
+        if required:
+            schema["required"] = required
+        summary = (tool.description or "").strip().split("\n\n")[0].strip()
+        catalog.append(
+            {
+                "name": name,
+                "description": summary,
+                "input_schema": schema,
+                "input_fields": fields,
+                "consequential": bool(tool.consequential),
+                "timeout_seconds": 30.0,
+                # 工具级配置字段（编辑器按此渲染输入项，存 definition.tools[].config）
+                "config_fields": BUILTIN_TOOL_CONFIG_FIELDS.get(name, []),
+            }
+        )
+    return catalog

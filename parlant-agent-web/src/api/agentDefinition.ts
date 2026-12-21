@@ -147,7 +147,8 @@ export interface ToolDef {
   input_schema?: Record<string, unknown>
   input_fields?: { name: string; type?: string; required?: boolean; desc?: string }[]
   output_fields?: unknown[]
-  config?: unknown
+  /** 工具级配置（内置工具用；如 tavily_search: { api_key: "tvly-..." }） */
+  config?: Record<string, string> | null
   retry?: number
   timeout_seconds?: number
   consequential?: boolean
@@ -162,12 +163,30 @@ export interface ToolDef {
   editable?: boolean
 }
 
+/** 内置工具目录项（GET /api/tools/builtin，runtime @p.tool 定义序列化） */
+export interface BuiltinToolInfo {
+  name: string
+  description: string
+  input_schema: Record<string, unknown>
+  input_fields: { name: string; type?: string; required?: boolean; desc?: string }[]
+  consequential: boolean
+  timeout_seconds: number
+  /** 工具级配置字段（编辑器按此渲染输入项，值存 definition.tools[].config） */
+  config_fields?: { name: string; label?: string; required?: boolean; secret?: boolean; placeholder?: string; desc?: string }[]
+}
+
 export interface RetrieverDef {
   id: string
   title: string
   description?: string
   type?: string
+  /** RAGFlow API 基址（如 http://localhost/api/v1；代码拼 /retrieval） */
   endpoint?: string
+  /** RAGFlow API Key（ragflow-xxx）；留空回退 runtime env RAGFLOW_API_KEY */
+  api_key?: string
+  /** RAGFlow 知识库（Dataset）ID 列表（ragflow_http 必填） */
+  dataset_ids?: string[]
+  /** 旧占位字段（已弃用；RAGFlow 用 dataset_ids） */
   collection?: string
   db_path?: string
   document_ids?: string[]

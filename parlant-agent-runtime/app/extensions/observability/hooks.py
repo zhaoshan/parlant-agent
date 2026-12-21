@@ -101,6 +101,16 @@ async def configure_engine_hooks(hooks: EngineHooks) -> EngineHooks:
 
     在 p.Server `__aenter__` 装配期被调用（sdk.py:5695），彼时 registry 尚未初始化；
     hook 实际执行在会话处理时（lazy get_runtime()，彼时已就绪）。
+
+    同时挂检索器 hooks（app/extensions/retrieval.py）：on_preparing 并行启动
+    RAGFlow 检索、on_generating_messages 注入 tool event（等价 SDK agent 级 retriever）。
     """
+    from app.extensions.retrieval import (
+        on_generating_messages as _retrieval_on_generating_messages,
+        on_preparing as _retrieval_on_preparing,
+    )
+
     hooks.on_preparation_iteration_end.append(_journey_progress_log)
+    hooks.on_preparing.append(_retrieval_on_preparing)
+    hooks.on_generating_messages.append(_retrieval_on_generating_messages)
     return hooks

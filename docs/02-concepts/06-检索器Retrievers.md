@@ -200,3 +200,20 @@ await payment_step.target.attach_retriever(fetch_payment_options)
 相比之下，作用域检索器依赖于知道哪些指南和旅程已匹配——所以它们在匹配完成*之后*才运行。在大多数情况下，这种便利性和精确性是值得的，但如果检索延迟是一个顾虑，带延迟过滤（deferred filtering）的智能体级检索器仍然是更快的方法，尽管实现起来更复杂。
 
 总的来说，作用域检索器是将锚定数据（grounding data）引入智能体上下文的**更受青睐且更方便**的方式。当数据在许多指南中具有广泛用途，或者你需要优化延迟时，使用智能体级检索器。
+
+---
+
+## 本项目实现（2026-12-21）：`ragflow_http` 检索器
+
+定义层 `retrievers.retrievers[]`（type=`ragflow_http`）→ runtime 每轮客户消息自动检索 RAGFlow：
+
+- **配置**：endpoint（`http://localhost/api/v1`）/ api_key（定义层或 env `RAGFLOW_API_KEY`）/
+  dataset_ids（RAGFlow 知识库 ID）/ top_k / min_score / fetch_limit / timeout /
+  global（true=Agent 级，每轮自动；false=按引用挂载，后续）/ status（active 才生效）
+- **实现**：`parlant-agent-runtime/app/services/ragflow_retriever.py`（`POST {endpoint}/retrieval` +
+  结果整理 `{"results":[{content,source,score}],"total"}`，失败静默返回空）+
+  `app/extensions/retrieval.py`（EngineHooks：`on_preparing` 并行启动 → `on_generating_messages`
+  await 并 `add_tool_event` lifespan=response → STAGED EVENTS 进 prompt）
+- **为什么不用 `agent.attach_retriever`**：SDK 的 `_setup_retrievers` 只在启动时注册 hooks，
+  本项目 agent 启动后热加载（hot-load 的 attach 不生效）→ 用 EngineHooks 语义等价复刻
+- 部署与联调细节见 `docs/03-production/08-ragflow本地部署.md`

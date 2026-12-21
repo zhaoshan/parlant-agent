@@ -51,6 +51,7 @@ from app.routers import (
     me_router,
     sessions_router,
     settings_router,
+    tools_router,
     traces_router,
 )
 from app.repository.widget_deployment_repository import WidgetDeploymentRepository
@@ -144,6 +145,7 @@ def create_app() -> FastAPI:
     app.include_router(handoff_router)
     app.include_router(traces_router)
     app.include_router(settings_router)
+    app.include_router(tools_router)
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
     # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）

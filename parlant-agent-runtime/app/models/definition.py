@@ -199,6 +199,11 @@ class ToolDef(_Base):
     # （客户级覆盖，与 variable_update 一致）。配了它即可摘掉变量上的 tool 绑定，
     # 避免引擎每条消息自动代调外部接口（2026-11-07 排查实证）。
     variable_mappings: dict[str, str] = Field(default_factory=dict)
+    # 工具级配置（内置工具用；如 tavily_search 的 {"api_key": "tvly-..."}）。
+    # load 时由 builder 登记进 builtin_tools 配置表，调用时按 (agent_id, 工具名) 取用
+    # （ToolEntry 全局共享，无法按 agent 闭包捕获配置）。容旧数据 null。
+    # ⚠️ 存于定义层 Mongo（明文）——页面按配置字段编辑，文档标注为管理台可见密钥。
+    config: dict[str, Any] | None = None
 
 
 class Tools(_Base):
@@ -210,12 +215,22 @@ class RetrieverDef(_Base):
     type: str = "ragflow_http"
     title: str = ""
     description: str = ""
-    top_k: int = 5
-    min_score: Any = None
+    # RAGFlow HTTP 检索（docs/03-production/08-ragflow本地部署.md）：
+    # endpoint = API 基址（如 http://localhost/api/v1；代码拼 /retrieval）；
+    # api_key = ragflow-xxx（留空回退 runtime 环境变量 RAGFLOW_API_KEY）；
+    # dataset_ids = RAGFlow 知识库（Dataset）ID 列表（必填）。
     endpoint: str = ""
-    collection: str = ""
-    status: str = "active"
-    global_: bool = Field(default=True, alias="global")
+    api_key: str = ""
+    dataset_ids: list[str] = Field(default_factory=list)
+    document_ids: list[str] = Field(default_factory=list)
+    top_k: int = 5
+    fetch_limit: int | None = None
+    min_score: Any = None  # → RAGFlow similarity_threshold；null=用默认 0.2
+    min_query_length: int = 2
+    timeout_seconds: float = 30.0
+    collection: str = ""  # 旧占位字段（已弃用；RAGFlow 用 dataset_ids）
+    status: str = "active"  # active 才装配；inactive 跳过
+    global_: bool = Field(default=True, alias="global")  # true=Agent 级每轮自动检索
 
 
 class Retrievers(_Base):

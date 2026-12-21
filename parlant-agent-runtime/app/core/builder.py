@@ -24,7 +24,12 @@ from parlant.core.relationships import (
 )
 
 from app.models.definition import AgentDefinition, GuidelineDef, JourneyDef
-from app.services.builtin_tools import BUILTIN_TOOLS, resolve_tool, set_runtime_services
+from app.services.builtin_tools import (
+    BUILTIN_TOOLS,
+    resolve_tool,
+    set_agent_tool_configs,
+    set_runtime_services,
+)
 from app.utils.common import escape_braces as _fmt_safe
 from app.core.helpers import _STATE_TYPES, _composition_mode, _instance_suffix, _split_synonyms
 
@@ -53,6 +58,9 @@ class AgentBuilder:
 
         set_http_tools_services(self._server.container)
         register_remote_tools(definition.tools.tools)
+        # 工具级配置（内置工具用，如 tavily_search 的 api_key）：按 agent 实例登记，
+        # 调用期经 ToolContext.agent_id 查表（ToolEntry 全局共享，无法按 agent 闭包捕获）
+        set_agent_tool_configs(agent_def.id, definition.tools.tools)
 
         agent = await self._server.create_agent(
             id=agent_def.id,
@@ -303,6 +311,8 @@ class AgentBuilder:
                 priority=g.priority,
             )
             if target is not None:
+                # 旅程级指南/观察也打 agent tag（原因见下方 guideline 分支注释）
+                kwargs["tags"] = [_Tag.for_agent_id(p.AgentId(agent.id))]
                 await target.create_observation(**kwargs)
             else:
                 await agent.create_observation(criticality=p.Criticality(g.criticality), **kwargs)
@@ -320,6 +330,16 @@ class AgentBuilder:
                 labels=g.labels,
             )
             if target is not None:
+                # 【多 Agent 隔离修复 · 2026-12-21】旅程级指南必须同时打 agent tag！
+                # SDK 的 Journey.create_guideline 只建立 guideline→journey:<id> 的 DEPENDENCY
+                # 关系、不写 tags（tags=[]）——而引擎 find_guidelines_for_context
+                # （entity_cq.py:129）把 list_guidelines(tags=[]) 当作「全局指南」纳入每个
+                # agent 的候选。多 Agent 加载时，A 的旅程级指南会漏进 B 的 guideline_matcher
+                # 被拿来匹配（trace 3598216a：行业分析Agent 仅 1 条指南却匹配 3 条，多出的
+                # 是 onb/inv-advisor 的旅程级指南）。
+                # 打上 agent:<实例id> 后：owner 仍经 list_guidelines(tags=[agent:<id>]) 命中，
+                # 且关系侧 find_journey_related_guidelines 不受 tag 影响；别的 Agent 不再看到。
+                kwargs["tags"] = [_Tag.for_agent_id(p.AgentId(agent.id))]
                 await journey_map[g.journey_ids[0]].create_guideline(**kwargs)
             else:
                 await agent.create_guideline(**kwargs)

@@ -91,6 +91,13 @@ class RuntimeClient:
             resp.raise_for_status()
             return resp.json()
 
+    async def builtin_tools(self) -> dict[str, Any]:
+        """runtime 内置工具目录（web 工具编辑器「builtin 来源」的候选 + 定义）。"""
+        async with self._client() as client:
+            resp = await client.get(f"{self._base}/internal/builtin-tools")
+            resp.raise_for_status()
+            return resp.json()
+
     # 加载（含旅程评估）可能跑数分钟：评估是多次 LLM 调用（草稿/新版本首次缓存未命中）。
     LOAD_TIMEOUT = 600.0
 

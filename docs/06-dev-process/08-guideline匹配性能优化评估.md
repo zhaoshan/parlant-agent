@@ -146,3 +146,26 @@ demo 里 low criticality 的两条恰好 priority 也低（40/30），但两者�
   低优先级合并是**待开启的能力**，本评估把它列为 §4.1 的首个落地项。
 - 运行时加载的定义比 `examples/` 新：trace 含当前发布版没有的英文条件指南
   （"only one contract…"等）——核对定义时以 server 发布版为准。
+
+---
+
+## 附：多 Agent 下"旅程级指南"泄漏到其它 Agent 的匹配（2026-12-21 修复）
+
+**现象**：`agent-f7c97e`（行业分析 Agent）只有 1 条 agent 级指南，langfuse trace
+`3598216a34b94babaf2d66e79b2c48a1` 的 `guideline_matcher` 下却出现 3 条 `gen_ai.chat`——
+多出的两条是 onb（`gdl_sQEWSc`）与 inv-advisor-demo（`gdl_explain_fees`）的**旅程级指南**。
+
+**根因**：
+- 引擎候选来源 `entity_cq.find_guidelines_for_context`（entity_cq.py:118-158）取
+  `list_guidelines(tags=[agent:<id>])` + `list_guidelines(tags=[])`（**无任何 tag 关联 =
+  全局指南**）+ agent.tags + 旅程相关；
+- SDK `Journey.create_guideline` 只建 `guideline → TAG_ALL(journey:<id>)` 的 DEPENDENCY 关系，
+  **tags=[]**（`journal.create_guideline` 传 `tags=None`）→ 旅程级指南落进"全局"桶 →
+  每个 Agent 的匹配候选都包含它；
+- `agent-f7c97e` 无旅程 → 剪枝 `available_journeys_related_ids` 为空集 → 这些外来旅程指南
+  不会被剪掉 → 被纳入 guideline_matcher。
+
+**修复**（runtime `app/core/builder.py` `_create_guideline`）：创建旅程级指南/观察时
+（`target is not None`）额外传 `tags=[_Tag.for_agent_id(agent.id)]`。owner 仍经 agent tag
+命中；`find_journey_related_guidelines` 走关系不受影响；其它 Agent 的 `tags`/`tags=[]`
+查询不再能看到它。

@@ -74,13 +74,36 @@ docker run --rm --privileged --pid=host justincormack/nsenter1 /bin/sh -c 'sysct
 4. **传文档**：Files → Upload（勾 Parse on creation）→ 等解析完成（chunk 生成）
 5. **取 API Key**（parlant 对接用）：头像 → **API** → Create new key（`ragflow-xxx`）
 
-## 与 parlant-agent 的对接（下一步开发）
+## 与 parlant-agent 的对接（已实施 2026-12-21）
 
-- 定义层 retrievers 已预留 `type: "ragflow_http"`（`agent-definition.json` 的 `retrievers[]`，
-  字段含 endpoint/top_k/min_score 等）——检索器实体的引擎装配是后续开发项
-- 对接参数：endpoint=`http://localhost/api/v1`（或宿主机 IP），API Key=上一步的 ragflow key，
-  dataset_id=知识库 id
-- 容器内访问宿主机其它服务用 `host.docker.internal`；宿主机（runtime）访问 RAGFlow 用 `localhost:80`
+**配置**：Agent 构建 → 检索器（retrievers[]，type=`ragflow_http`）：
+
+| 字段 | 值 |
+|---|---|
+| Endpoint | `http://localhost/api/v1`（RAGFlow API 基址；代码拼 `/retrieval`） |
+| API Key | RAGFlow Key `ragflow-xxx`（留空回退 runtime env `RAGFLOW_API_KEY`；存定义层 Mongo 明文） |
+| 数据集 IDs（`dataset_ids`） | RAGFlow 知识库 ID（URL 或 `GET /api/v1/datasets` 取得），可多个——**必填** |
+| 限定文档（`document_ids`） | 可选 |
+| `top_k` / `min_score` / `fetch_limit` / `timeout_seconds` | 返回条数 / → `similarity_threshold`（null=默认 0.2）/ 拉取上限 / HTTP 超时 |
+| 全局检索 `global` | 开=true：Agent 级，**每轮客户消息自动检索**；关=false：仅按引用挂载（后续） |
+| `status` | active 才生效；inactive 跳过 |
+
+**运行时行为**（runtime `app/services/ragflow_retriever.py` + `app/extensions/retrieval.py`）：
+- 每轮客户消息：`on_preparing` 阶段用 `last_customer_message.content` 作 question 并行调
+  `POST {endpoint}/retrieval`（`httpx trust_env=False`）→ `on_generating_messages` await 结果
+  → 作为 tool event（`lifespan=response`、`tool_id=built-in:<title>`）进 message generation
+  prompt 的 STAGED EVENTS（"Prioritize their data over any other sources"）
+- 结果 data 形如 `{"results":[{"content","source","score"}],"total":N}`（content 截断 500 字，按相似度降序取 top_k）
+- 失败（超时/连不上/HTTP 错误/`code≠0`）记 warning 返回空（不打断对话）
+- 未配置完整（缺 endpoint / dataset_ids / api_key）的检索器加载时跳过
+- **追踪**：每次检索生成一个子 span `retriever:<title>`（Langfuse observation type=retriever，
+  parent=process），带 `langfuse.observation.input`（question/dataset_ids/top_k/min_score）与
+  `langfuse.observation.output`（results chunks + total）；另有检索结果以 STAGED EVENTS 进入
+  gen_ai.chat 的 prompt input
+- 不用 SDK 的 `agent.attach_retriever`：它依赖启动期 `_setup_retrievers()` 注册 hooks，
+  本项目 agent 是启动后热加载的（动态 attach 不生效）→ 用 EngineHooks 同语义复刻
+
+**注意**：容器内访问宿主机其它服务用 `host.docker.internal`；宿主机（runtime）访问 RAGFlow 用 `localhost:80`
 
 ## 已做的本地调优
 

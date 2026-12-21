@@ -56,6 +56,13 @@ async def configure_internal_api(app: FastAPI) -> None:
         rt = get_runtime()
         return {"agents": [{"agent_id": a, "loaded": True} for a in rt.registry.list()]}
 
+    @app.get("/internal/builtin-tools", dependencies=[Depends(require_internal_token)])
+    async def list_builtin_tools() -> dict[str, Any]:
+        """内置工具目录（server 透传给 web 工具编辑器做「builtin 来源」候选 + 定义）。"""
+        from app.services.builtin_tools import builtin_tool_catalog
+
+        return {"tools": builtin_tool_catalog()}
+
     @app.get("/internal/agents/{agent_id}/eval-status", dependencies=[Depends(require_internal_token)])
     async def agent_eval_status(agent_id: str) -> dict[str, Any]:
         """评估就绪状态（2026-11 评估管线加固）：server 建模拟会话前的门禁查询。
