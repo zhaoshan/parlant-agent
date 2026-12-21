@@ -33,6 +33,7 @@ export default function Console() {
   const [params, setParams] = useSearchParams()
 
   const [scope, setScope] = useState<Scope>('pending')
+  const [kw, setKw] = useState('')
   const [queue, setQueue] = useState<SessionLedgerRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [activeLedger, setActiveLedger] = useState<SessionLedgerRow | null>(null)
@@ -117,7 +118,7 @@ export default function Console() {
           )
           if (pi >= 0) {
             const next = [...prev]
-            next[pi] = { ...next[pi], message_id: ev.id, status: 'completed', event_offset: off, human_agent_name: st === 'human' ? name : null }
+            next[pi] = { ...next[pi], message_id: ev.id ?? next[pi].message_id, status: 'completed', event_offset: off, human_agent_name: st === 'human' ? name : null }
             return next
           }
           return [...prev, makeMsg(ev.id, 'agent', text, off, st, st === 'human' ? name : null)]
@@ -227,6 +228,17 @@ export default function Console() {
     }
   }
 
+  // 会话列表筛选（标题 / session_id / 客户消息预览）
+  const kwTrim = kw.trim()
+  const shownQueue = kwTrim
+    ? queue.filter(
+        (s) =>
+          (s.title ?? '').includes(kwTrim) ||
+          s.session_id.includes(kwTrim) ||
+          (s.preview ?? '').includes(kwTrim),
+      )
+    : queue
+
   return (
     <div className="flex h-screen min-w-0 flex-col">
       {/* topbar */}
@@ -239,19 +251,6 @@ export default function Console() {
           <div className="mono text-[11px] text-[var(--muted)]">
             {currentUser.user_name}（{currentUser.user_id}）
           </div>
-        </div>
-        <div className="ml-auto flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-0.5">
-          {(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
-            <button
-              key={s}
-              className={`h-7 rounded-md px-3 text-[12px] font-medium transition ${
-                scope === s ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
-              }`}
-              onClick={() => setScope(s)}
-            >
-              {SCOPE_LABEL[s]}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -273,11 +272,39 @@ export default function Console() {
       <div className="flex min-h-0 flex-1">
         {/* 队列 */}
         <aside className="flex w-[300px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
-          <div className="border-b border-[var(--line)] px-3.5 py-3 text-[13px] font-semibold">
-            {SCOPE_LABEL[scope]}（{queue.length}）
+          {/* 状态 tab：待接管 / 我接入的 / 已完结（从顶栏挪到队列上方） */}
+          <div className="border-b border-[var(--line)] p-2.5">
+            <div className="flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-0.5">
+              {(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
+                <button
+                  key={s}
+                  className={`h-7 flex-1 rounded-md px-2 text-[12px] font-medium transition ${
+                    scope === s ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  }`}
+                  onClick={() => setScope(s)}
+                >
+                  {SCOPE_LABEL[s]}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex h-[30px] items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 text-[var(--muted)]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.35-4.35" />
+              </svg>
+              <input
+                className="flex-1 border-0 bg-transparent text-[12px] text-[var(--ink)] outline-none"
+                placeholder="搜索会话…"
+                value={kw}
+                onChange={(e) => setKw(e.target.value)}
+              />
+            </div>
+            <div className="mt-1.5 px-0.5 text-[11px] text-[var(--muted)]">
+              {SCOPE_LABEL[scope]}（{kwTrim ? `${shownQueue.length}/${queue.length}` : queue.length}）
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto p-2">
-            {queue.map((s) => (
+            {shownQueue.map((s) => (
               <div
                 key={s.session_id}
                 className={`mb-0.5 block w-full cursor-pointer rounded-lg border p-2.5 text-left ${
@@ -325,9 +352,15 @@ export default function Console() {
                 )}
               </div>
             ))}
-            {!queue.length && (
+            {!shownQueue.length && (
               <div className="px-4 py-8 text-center text-[12px] text-[var(--muted)]">
-                {scope === 'pending' ? '暂无待接管的转人工会话' : scope === 'mine' ? '暂无你接入的会话' : '暂无已完结的人工服务会话'}
+                {kw.trim()
+                  ? '无匹配会话'
+                  : scope === 'pending'
+                    ? '暂无待接管的转人工会话'
+                    : scope === 'mine'
+                      ? '暂无你接入的会话'
+                      : '暂无已完结的人工服务会话'}
               </div>
             )}
           </div>
