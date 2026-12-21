@@ -109,7 +109,7 @@ export interface SessionLedgerRow {
 
 // ---------- 消息级历史（session_messages） ----------
 export type MessageRole = 'customer' | 'agent'
-export type MessageStatus = 'streaming' | 'completed'
+export type MessageStatus = 'pending' | 'streaming' | 'completed'
 
 export interface SessionMessage {
   id: number

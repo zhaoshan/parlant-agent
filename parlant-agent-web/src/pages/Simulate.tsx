@@ -154,7 +154,7 @@ export default function Simulate() {
           const pi = prev.findIndex((m) => m.role === 'customer' && m.status === 'pending' && m.content === text)
           if (pi >= 0) {
             const next = [...prev]
-            next[pi] = { ...next[pi], message_id: ev.id, status: 'completed', event_offset: off }
+            next[pi] = { ...next[pi], message_id: ev.id ?? next[pi].message_id, status: 'completed', event_offset: off }
             return next
           }
           return [...prev, msg(ev.id, 'customer', text, null, off, currentUser.user_name)]
