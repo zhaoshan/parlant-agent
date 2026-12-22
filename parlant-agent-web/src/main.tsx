@@ -23,6 +23,8 @@ createRoot(document.getElementById('root')!).render(
         <Routes>
           {/* Agent 首页：无侧栏 */}
           <Route path="/" element={<Home />} />
+          {/* 人工坐席台：平台级（跨 Agent 队列），独立布局、不挂 AgentStudio 侧栏 */}
+          <Route path="/console" element={<Console />} />
           {/* 带侧栏 */}
           <Route element={<AppLayout />}>
             <Route path="/build" element={<Build />} />
@@ -30,7 +32,6 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/skills" element={<Skills />} />
             <Route path="/deploy" element={<Deploy />} />
             <Route path="/simulate" element={<Simulate />} />
-            <Route path="/console" element={<Console />} />
             <Route
               path="/auto-sim"
               element={<Placeholder title="自动仿真" desc="仿真脚本 + 执行记录（阶段6）" backTo="/simulate" />}

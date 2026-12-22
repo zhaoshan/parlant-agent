@@ -1,10 +1,11 @@
 /** Agent 首页（onboarding）：无侧栏，全宽卡片 + 搜索 + 创建 + JSON 导入。 */
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { agentsApi } from '../api/client'
+import { agentsApi, handoffApi } from '../api/client'
 import type { AgentInfo } from '../api/types'
 import CreateDialog from '../components/CreateDialog'
 import TenantMenu from '../components/TenantMenu'
+import { HeadsetIcon } from '../components/Icons'
 import ImportDialog from '../components/ImportDialog'
 import { useApp } from '../store/app'
 import { agentLabel } from '../utils/agent'
@@ -17,6 +18,15 @@ export default function Home() {
   const [filter, setFilter] = useState<'all' | 'published' | 'draft'>('all')
   const [importOpen, setImportOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [pendingHandoff, setPendingHandoff] = useState(0)
+
+  // 首页右上角人工坐席入口：显示当前待接管数（跨 Agent 全局队列）
+  useEffect(() => {
+    handoffApi
+      .queue('pending')
+      .then((r) => setPendingHandoff(r.sessions.length))
+      .catch(() => {})
+  }, [])
 
   /** 创建/导入成功后：刷新列表 → 设当前 Agent → 进入构建页。 */
   const enterAgent = (agentId: string) => {
@@ -72,7 +82,20 @@ export default function Home() {
             <div className="text-[11px] text-[var(--muted)]">Agent 工作台 · 首页</div>
           </div>
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+            title="人工坐席台（跨 Agent 人工会话队列）"
+            onClick={() => navigate('/console')}
+          >
+            <HeadsetIcon size={14} />
+            人工坐席
+            {pendingHandoff > 0 && (
+              <span className="rounded-full bg-[var(--warning-weak)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warning)]">
+                {pendingHandoff}
+              </span>
+            )}
+          </button>
           <TenantMenu />
         </div>
       </header>

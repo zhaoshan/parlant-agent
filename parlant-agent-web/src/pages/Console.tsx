@@ -6,11 +6,12 @@
  * 无痕），server 侧落 session_messages（sender_type=human/ai）并经 SSE 透传给用户聊天页。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { handoffApi, sessionsApi } from '../api/client'
-import type { SessionLedgerRow, SessionMessage } from '../api/types'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { agentsApi, handoffApi, sessionsApi } from '../api/client'
+import type { AgentInfo, SessionLedgerRow, SessionMessage } from '../api/types'
 import { useApp } from '../store/app'
 import { SendIcon } from '../components/Icons'
+import { agentLabel } from '../utils/agent'
 
 function uuid() {
   return crypto.randomUUID()
@@ -29,8 +30,11 @@ type Scope = 'pending' | 'mine' | 'closed'
 const SCOPE_LABEL: Record<Scope, string> = { pending: '待接管', mine: '我接入的', closed: '已完结' }
 
 export default function Console() {
+  const navigate = useNavigate()
   const { currentUser } = useApp()
   const [params, setParams] = useSearchParams()
+  const [agents, setAgents] = useState<AgentInfo[]>([])
+  const [agentFilter, setAgentFilter] = useState('')
 
   const [scope, setScope] = useState<Scope>('pending')
   const [kw, setKw] = useState('')
@@ -50,6 +54,20 @@ export default function Console() {
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight })
   }, [messages])
+
+  // Agent 列表：队列行展示 Agent 名称 + 按 Agent 筛选（坐席台为跨 Agent 全局队列）
+  useEffect(() => {
+    agentsApi.list().then(setAgents).catch(() => {})
+  }, [])
+
+  const agentName = useCallback(
+    (id: string | null | undefined) => {
+      if (!id) return '—'
+      const a = agents.find((x) => x.agent_id === id)
+      return agentLabel(a ?? { agent_id: id })
+    },
+    [agents],
+  )
 
   const loadQueue = useCallback(
     (s: Scope) => {
@@ -230,14 +248,24 @@ export default function Console() {
 
   // 会话列表筛选（标题 / session_id / 客户消息预览）
   const kwTrim = kw.trim()
+  const agentQueue = agentFilter ? queue.filter((s) => s.agent_id === agentFilter) : queue
   const shownQueue = kwTrim
-    ? queue.filter(
+    ? agentQueue.filter(
         (s) =>
           (s.title ?? '').includes(kwTrim) ||
           s.session_id.includes(kwTrim) ||
           (s.preview ?? '').includes(kwTrim),
       )
-    : queue
+    : agentQueue
+  // 筛选项：全部 Agent ∪ 队列里出现的 Agent（避免 Agent 已删除/列表加载失败时漏选）
+  const agentOptions = Array.from(
+    new Map(
+      [
+        ...agents.map((a) => [a.agent_id, agentLabel(a)] as [string, string]),
+        ...queue.map((s) => [s.agent_id, agentName(s.agent_id)] as [string, string]),
+      ],
+    ).entries(),
+  )
 
   return (
     <div className="flex h-screen min-w-0 flex-col">
@@ -249,8 +277,27 @@ export default function Console() {
         <div>
           <div className="text-[14px] font-semibold">人工坐席台</div>
           <div className="mono text-[12px] text-[var(--muted)]">
-            {currentUser.user_name}（{currentUser.user_id}）
+            {currentUser.user_name}（{currentUser.user_id}） · 跨 Agent 人工会话队列
           </div>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <select
+            className="h-9 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2 text-[13px] text-[var(--ink-2)] outline-none"
+            title="按 Agent 筛选队列"
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+          >
+            <option value="">全部 Agent</option>
+            {agentOptions.map(([id, name]) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+          </select>
+          <button
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+            onClick={() => navigate('/')}
+          >
+            ← 返回工作台
+          </button>
         </div>
       </div>
 
@@ -300,7 +347,7 @@ export default function Console() {
               />
             </div>
             <div className="mt-1.5 px-0.5 text-[12px] text-[var(--muted)]">
-              {SCOPE_LABEL[scope]}（{kwTrim ? `${shownQueue.length}/${queue.length}` : queue.length}）
+              {SCOPE_LABEL[scope]}（{kwTrim || agentFilter ? `${shownQueue.length}/${agentQueue.length}` : queue.length}）
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-2">
@@ -339,8 +386,11 @@ export default function Console() {
                 {s.preview && (
                   <span className="mt-0.5 block truncate text-[12px] text-[var(--ink-2)]">{s.preview}</span>
                 )}
-                <span className="mono mt-0.5 block text-[11px] text-[var(--muted)]">
-                  {s.session_id} · {s.agent_id}
+                <span
+                  className="mono mt-0.5 block truncate text-[11px] text-[var(--muted)]"
+                  title={`${s.agent_id} · ${s.session_id}`}
+                >
+                  {agentName(s.agent_id)} · {s.session_id}
                   {s.handoff_at && ` · ${new Date(s.handoff_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`}
                 </span>
                 {scope === 'closed' && (
@@ -384,6 +434,9 @@ export default function Console() {
                       ? `人工服务中 · 坐席 ${activeLedger.human_agent_id} 处理中`
                       : '人工服务中 · 待认领'
                   : '已交还 AI 自动回复'}
+                {activeLedger && (
+                  <span className="text-[12px] text-[var(--muted)]">· {agentName(activeLedger.agent_id)}</span>
+                )}
                 <span className="mono ml-auto text-[11px] text-[var(--muted)]">{activeId}</span>
                 {activeLedger?.mode === 'manual' && mine && (
                   <button
