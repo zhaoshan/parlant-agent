@@ -354,6 +354,25 @@ class UserSessionRepository:
     async def list_by_user(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]:
         return await self.list(user_id=user_id, limit=limit)
 
+    async def stats_by_deployment(self, agent_id: str) -> dict[str, dict[str, Any]]:
+        """按部署实例聚合会话数 / 最近活跃时间（渠道部署页实例统计用）。"""
+        async with self._mysql.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        UserSession.deployment_id,
+                        func.count(UserSession.id),
+                        func.max(func.coalesce(UserSession.last_message_at, UserSession.created_at)),
+                    )
+                    .where(UserSession.agent_id == agent_id, UserSession.deployment_id.isnot(None))
+                    .group_by(UserSession.deployment_id)
+                )
+            ).all()
+        return {
+            did: {"session_count": int(cnt or 0), "last_session_at": last}
+            for did, cnt, last in rows
+        }
+
     async def get(self, session_id: str) -> dict[str, Any] | None:
         async with self._mysql.session_factory() as session:
             row = (

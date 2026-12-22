@@ -274,7 +274,14 @@ async def list_widgets(
     ctx: AuthorizationContext = Depends(require(AGENT_BUILD)),
 ) -> dict[str, Any]:
     deps = await _widget_repo(request).list_by_agent(agent_id)
-    return {"deployments": [_admin_view(d) for d in deps], "count": len(deps)}
+    # 实例统计（会话数/最近活跃）：按 user_sessions.deployment_id 聚合（失败不影响列表）
+    stats: dict[str, dict[str, Any]] = {}
+    try:
+        stats = await request.app.state.session_repository.stats_by_deployment(agent_id)
+    except Exception:  # noqa: BLE001
+        stats = {}
+    decks = [{**_admin_view(d), **stats.get(d["deployment_id"], {})} for d in deps]
+    return {"deployments": decks, "count": len(decks)}
 
 
 @widget_admin_router.post("")
