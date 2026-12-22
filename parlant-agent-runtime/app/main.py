@@ -38,6 +38,8 @@ from app.patches.eval_model_split import install_eval_model_split
 from app.patches.journey_eval_braces import install_journey_eval_braces_patches
 from app.patches.journey_hash_stable import install_stable_journey_hash
 from app.patches.plugin_client_proxy import install_plugin_client_no_proxy
+from app.patches.span_enrichment import install_span_enrichment
+from app.patches.tool_call_span import install_tool_call_span
 from app.extensions.observability.langfuse_otel import configure_langfuse_otel
 
 
@@ -54,6 +56,8 @@ def install_runtime_patches() -> None:
     install_journey_eval_braces_patches()  # 旅程评估生成条件含 {var} 致父节点 prompt format KeyError（agent-167c28 实测）
     install_plugin_client_no_proxy()  # 插件工具客户端 trust_env=False（系统代理劫持 127.0.0.1:8818 致 ConnectError）
     install_litellm_patches()         # DeepSeek 关 reasoning（按 provider 路由）+ gen_ai span
+    install_tool_call_span()          # 工具调用 Langfuse observation（type=tool，input/output）
+    install_span_enrichment()         # 引擎容器 span 的 input/output 补充（prep_iteration/matcher/tool_caller/message_generation/response_analysis）
 
 
 async def _load_published_agents() -> list[str]:

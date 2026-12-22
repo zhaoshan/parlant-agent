@@ -5,10 +5,10 @@ engine.not_prepared 与 process 根 span I/O 插桩，见 docs/06-dev-process/05
   打印 `[parlant-agent] journey.progress`（session + 迭代号 + 各旅程 **index:名称** 路径）。
   原 engine.py 插桩在同一时机（`_run_preparation_iteration` 后）取 `state.journey_paths`，
   这里用官方 EngineHooks，零 parlant 源码改动。
-- ``_process_span_io``：同一回调内用 `trace.get_current_span()` 取到 process 根 span
-  （parlant `OpenTelemetryTracer.span` 用 `trace.use_span` 管理 current，opentelemetry.py:186，
-  回调在 process span 作用域内运行）→ 设 `langfuse.observation.input/output`，
-  替代原 engine.py:209 的 process 根 span I/O 插桩。
+- ``_process_span_input_hook`` / ``_process_span_output_hook``：分别挂 `on_preparing` /
+  `on_messages_emitted`，用 `trace.get_current_span()` 取 process 根 span
+  （parlant `OpenTelemetryTracer.span` 用 `trace.use_span` 管理 current）→ 设
+  `langfuse.observation.input/output`（无旅程的 Agent 也要写——不再依赖 journey_paths）。
 
 诊断信息派生（doc05 §2.4）：REEVALUATION 是否生效看路径是否推进；executed_tools 看
 `state.iterations[-1].executed_tools`；tool 节点命中看路径尾节点 type（runtime 有 definition）。
@@ -31,17 +31,20 @@ def _fmt_index(labels: dict[str, str], idx: str) -> str:
     return f"{idx}:{labels.get(idx, '?')}"
 
 
-def _process_span_io(context: EngineContext) -> None:
-    """process 根 span 的 I/O 摘要（等价原 engine.py:209 插桩）。"""
+def _process_span_input(context: EngineContext) -> None:
+    """process 根 span 的 input = 本条客户消息（on_preparing 时写入）。"""
     span = trace.get_current_span()
     if span is None or not span.is_recording():
         return
-
-    # input = 本条客户消息
     if msg := context.interaction.last_customer_message:
         span.set_attribute("langfuse.observation.input", msg.content)
 
-    # output = 本轮已生成的 agent 消息（多轮拼接）
+
+def _process_span_output(context: EngineContext) -> None:
+    """process 根 span 的 output = 本轮生成的 agent 消息（on_messages_emitted 时写入）。"""
+    span = trace.get_current_span()
+    if span is None or not span.is_recording():
+        return
     outs = [
         str(e.data.get("message"))
         for e in context.state.message_events
@@ -51,6 +54,30 @@ def _process_span_io(context: EngineContext) -> None:
     ]
     if outs:
         span.set_attribute("langfuse.observation.output", "\n".join(outs))
+
+
+async def _process_span_input_hook(
+    context: EngineContext,
+    payload: Any = None,
+    exc: Optional[Exception] = None,
+) -> EngineHookResult:
+    try:
+        _process_span_input(context)
+    except Exception:  # noqa: BLE001 观测失败不阻断引擎
+        pass
+    return EngineHookResult.CALL_NEXT
+
+
+async def _process_span_output_hook(
+    context: EngineContext,
+    payload: Any = None,
+    exc: Optional[Exception] = None,
+) -> EngineHookResult:
+    try:
+        _process_span_output(context)
+    except Exception:  # noqa: BLE001 观测失败不阻断引擎
+        pass
+    return EngineHookResult.CALL_NEXT
 
 
 async def _journey_progress_log(
@@ -90,7 +117,6 @@ async def _journey_progress_log(
                     f"executed_tools={[t.to_string() for t in last.executed_tools]}"
                 )
 
-        _process_span_io(context)
     except Exception:  # noqa: BLE001 观测失败不阻断引擎
         pass
     return EngineHookResult.CALL_NEXT
@@ -111,6 +137,8 @@ async def configure_engine_hooks(hooks: EngineHooks) -> EngineHooks:
     )
 
     hooks.on_preparation_iteration_end.append(_journey_progress_log)
+    hooks.on_preparing.append(_process_span_input_hook)
+    hooks.on_messages_emitted.append(_process_span_output_hook)
     hooks.on_preparing.append(_retrieval_on_preparing)
     hooks.on_generating_messages.append(_retrieval_on_generating_messages)
     return hooks

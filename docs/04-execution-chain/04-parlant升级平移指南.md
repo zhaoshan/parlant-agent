@@ -28,6 +28,8 @@
 | `app/patches/atomic_json_file.py` | `JSONFileDocumentDatabase._save_data` / `_load_raw_data` | SDK 非原子写 + kill -9 → 缓存文件 0 字节 → 全量重评估 | 低（存储层稳定区） |
 | `app/patches/journey_hash_stable.py` | `_CachedEvaluator._hash_journey_evaluation_request` | 随机 edge id 参与哈希 → 每次重启全量重评估 | **中**（sdk.py 活跃区） |
 | `app/patches/do_generate.py` | `LiteLLMSchematicGenerator.do_generate` | DeepSeek 推理 token 耗尽预算 → 空 content 全挂；gen_ai.chat span | 中 |
+| `app/patches/tool_call_span.py` | `ToolCaller._run_tool` | 工具调用 Langfuse observation（type=tool，input=参数 / output=结果）；引擎原 tool_caller span 无 I/O | 低 |
+| `app/patches/span_enrichment.py` | `GuidelineMatcher.match_guidelines/analyze_response`、`ToolCaller.infer/execute_tool_calls`、`ToolEventGenerator.infer/execute/generate_events`、`AlphaEngine._run_*preparation_iteration/_generate_messages` | 给 SDK 容器 span（preparation_iteration_N/guideline_matcher/tool_caller/message_generation/response_analysis）写 langfuse input/output；process 根 span 由 hooks 补（`relational_resolver.resolve` 因 SDK 缩进 bug 保持空） | 中（锚点多，升级时逐个 assert_anchor） |
 
 | `app/core/evaluator.py`（非 setattr，但深依赖 SDK 私有 API；拆分自原 agent_loader） | `Server._evaluator` / `_apply_single_evaluation` / `_guideline_evaluations` / `_progress_for` | 零预加载后 loader 是唯一评估器（`_evaluate_journeys_now/_evaluate_guidelines_now`） | 中 |
 
