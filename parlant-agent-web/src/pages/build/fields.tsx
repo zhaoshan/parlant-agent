@@ -41,14 +41,17 @@ export function TextInput(props: { value?: string; onChange?: (v: string) => voi
 /** 多选下拉：从已有组件中选择（用于指南绑定话术/旅程/工具等）。 */
 export function MultiSelect(props: {
   label?: string
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; disabled?: boolean }[]
   value: string[]
   onChange: (v: string[]) => void
   placeholder?: string
 }) {
   const { options, value, onChange, placeholder = '从已有组件中选择', label } = props
   const [open, setOpen] = useState(false)
-  const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v])
+  const toggle = (v: string) => {
+    if (!value.includes(v) && options.find((o) => o.value === v)?.disabled) return
+    onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v])
+  }
   return (
     <div className="relative">
       {label && <div className="mb-1.5 text-[13px] font-medium text-[var(--ink-2)]">{label}</div>}
@@ -73,8 +76,13 @@ export function MultiSelect(props: {
           <div className="absolute left-0 right-0 z-50 mt-1 max-h-[220px] overflow-auto rounded-md border border-[var(--line-strong)] bg-white py-1 shadow-[0_10px_30px_rgba(15,23,42,.12)]">
             {options.length ? (
               options.map((o) => (
-                <label key={o.value} className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[13px] hover:bg-[var(--bg)]">
-                  <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="accent-[var(--primary)]" />
+                <label
+                  key={o.value}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 text-[13px] ${
+                    o.disabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer hover:bg-[var(--bg)]'
+                  }`}
+                >
+                  <input type="checkbox" checked={value.includes(o.value)} disabled={o.disabled} onChange={() => toggle(o.value)} className="accent-[var(--primary)]" />
                   <span className="truncate text-[var(--ink)]">{o.label}</span>
                   <span className="mono ml-auto text-[11px] text-[var(--muted)]">{o.value}</span>
                 </label>

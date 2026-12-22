@@ -105,7 +105,11 @@ export default function Journey() {
   const nextStateOptions = states.map((s) => ({ value: s.id, label: s.title }))
   const toolOptions = (definition.tools?.tools ?? []).map((t) => ({ value: t.id ?? t.name, label: t.name }))
   const cannedOptions = (definition.canned_responses?.responses ?? []).map((c) => ({ value: c.id, label: c.template.slice(0, 36) }))
-  const retrieverOptions = (definition.retrievers?.retrievers ?? []).map((r) => ({ value: r.id, label: r.title }))
+  const retrieverOptions = (definition.retrievers?.retrievers ?? []).map((r) => ({
+    value: r.id,
+    label: `${r.title || r.id}${r.global ? '（global · 每轮自动）' : ''}`,
+    disabled: !!r.global,
+  }))
 
   // 状态筛选（id / 名称，大小写不敏感）
   const filterQ = stateFilter.trim().toLowerCase()
@@ -259,7 +263,7 @@ export default function Journey() {
                     </F>
                   </div>
                   <div className="mt-3">
-                    <F label="绑定检索器 Retrievers" hint="schema 字段（v3.3.1 引擎未消费，保留）">
+                    <F label="绑定检索器 Retrievers" hint="该旅程状态命中/激活时自动触发绑定的非 global 检索器（global=true 每轮自动，无需绑定）">
                       <MultiSelect options={retrieverOptions} value={curState.retrievers ?? []} onChange={(v) => updateState(curState.id, { retrievers: v })} />
                     </F>
                   </div>

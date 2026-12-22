@@ -11,6 +11,11 @@ export default function Guidelines() {
   const [kw, setKw] = useState('')
   if (!definition) return null
   const list = definition.guidelines?.guidelines ?? []
+  const retrieverOptions = (definition.retrievers?.retrievers ?? []).map((r) => ({
+    value: r.id,
+    label: `${r.title || r.id}${r.global ? '（global · 每轮自动）' : ''}`,
+    disabled: !!r.global,
+  }))
   const shown = list.filter((g) => !kw || g.condition.includes(kw) || g.action.includes(kw))
   const cur = list.find((g) => g.id === selectedId) ?? null
 
@@ -121,6 +126,15 @@ export default function Guidelines() {
                     options={(definition.tools?.tools ?? []).map((t) => ({ value: t.id ?? t.name, label: t.name }))}
                     value={cur.tools ?? []}
                     onChange={(v) => upsert({ tools: v })}
+                  />
+                </F>
+              </div>
+              <div className="mt-3">
+                <F label="检索器 Retrievers" hint="命中该指南时自动触发绑定的非 global 检索器（global=true 每轮自动，无需绑定）">
+                  <MultiSelect
+                    options={retrieverOptions}
+                    value={cur.retrievers ?? []}
+                    onChange={(v) => upsert({ retrievers: v })}
                   />
                 </F>
               </div>

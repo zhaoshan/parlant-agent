@@ -209,11 +209,19 @@ await payment_step.target.attach_retriever(fetch_payment_options)
 
 - **配置**：endpoint（`http://localhost/api/v1`）/ api_key（定义层或 env `RAGFLOW_API_KEY`）/
   dataset_ids（RAGFlow 知识库 ID）/ top_k / min_score / fetch_limit / timeout /
-  global（true=Agent 级，每轮自动；false=按引用挂载，后续）/ status（active 才生效）
+  global（true=Agent 级，每轮自动；false=按引用挂载）/ status（active 才生效）
+- **触发范围**（2026-12-22 支持作用域绑定）：
+  - `global=true`：每轮客户消息无条件检索（`on_preparing` 并行预热 → `on_generating_messages` 注入）
+  - `global=false` + **Guideline** 绑定：`guideline.retrievers[]` 引用检索器 id，仅当该指南本轮命中
+    （`ordinary_guideline_matches` / `tool_enabled_guideline_matches`）时在 `on_generating_messages` 触发
+  - `global=false` + **Journey State** 绑定：`journey.states[].retrievers[]` 引用检索器 id，
+    仅当该状态节点指南本轮命中（`journey_node` 元数据 / 节点指南 id）时触发
+  - 命中指南 id 带 `@draft` 等实例后缀，比对定义层 id 前剥掉后缀；同一检索器每轮至多触发一次
 - **实现**：`parlant-agent-runtime/app/services/ragflow_retriever.py`（`POST {endpoint}/retrieval` +
   结果整理 `{"results":[{content,source,score}],"total"}`，失败静默返回空）+
-  `app/extensions/retrieval.py`（EngineHooks：`on_preparing` 并行启动 → `on_generating_messages`
-  await 并 `add_tool_event` lifespan=response → STAGED EVENTS 进 prompt）
+  `app/extensions/retrieval.py`（EngineHooks：global `on_preparing` 并行启动；作用域检索与
+  await 注入均在 `on_generating_messages`，`add_tool_event` lifespan=response → STAGED EVENTS 进 prompt；
+  langfuse span metadata 含 `trigger=global|guideline:<id>|journey_state:<id>`）
 - **为什么不用 `agent.attach_retriever`**：SDK 的 `_setup_retrievers` 只在启动时注册 hooks，
   本项目 agent 启动后热加载（hot-load 的 attach 不生效）→ 用 EngineHooks 语义等价复刻
 - 部署与联调细节见 `docs/03-production/08-ragflow本地部署.md`

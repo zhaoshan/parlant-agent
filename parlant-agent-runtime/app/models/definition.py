@@ -109,6 +109,9 @@ class GuidelineDef(_Base):
     journey_ids: list[str] = Field(default_factory=list)
     canned_responses: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
+    # 检索器绑定（id 列表）：命中该指南时自动触发非 global 检索器（global=true 仍每轮自动跑）。
+    # 由 runtime app/extensions/retrieval.py 按 context.state 命中指南判定后执行。
+    retrievers: list[str] = Field(default_factory=list)
     variable_conditions: list[Any] = Field(default_factory=list)
     variable_updates_on_match: list[Any] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
@@ -142,6 +145,8 @@ class StateDef(_Base):
     composition_mode: str = "fluid"
     priority: int = 0
     canned_responses: list[str] = Field(default_factory=list)
+    # 检索器绑定（id 列表）：该旅程状态被匹配/激活时自动触发非 global 检索器。
+    retrievers: list[str] = Field(default_factory=list)
     transitions: list[TransitionDef] = Field(default_factory=list)
     variable_updates_on_enter: list[Any] = Field(default_factory=list)
     variable_updates_on_exit: list[Any] = Field(default_factory=list)
