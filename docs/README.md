@@ -66,6 +66,11 @@ flowchart LR
 | [05-官方前端参考.md](03-production/05-官方前端参考.md) | parlant-chat-react 与自定义前端 |
 | [06-可观测性.md](03-production/06-可观测性.md) | OpenTelemetry 接入（traces/metrics/logs） |
 | [07-FastAPI扩展.md](03-production/07-FastAPI扩展.md) | configure_api / configure_container 扩展 |
+| [07-web-widget渠道接入.md](03-production/07-web-widget渠道接入.md) | web widget 渠道部署（loader.js + iframe + 渠道 key/域名白名单） |
+| [08-ragflow本地部署.md](03-production/08-ragflow本地部署.md) | RAGFlow 本地部署 + 检索器（ragflow_http）对接 |
+| [09-技能市场设计.md](03-production/09-技能市场设计.md) | 技能市场：Agent Skills 包（SKILL.md）· 元数据 MySQL · 文件 MinIO · 预置/手动/zip 导入 |
+| [10-渠道部署功能设计.md](03-production/10-渠道部署功能设计.md) | 渠道部署（单栏布局）：渠道总览卡片/接入向导/部署实例/钉钉飞书接入/版本×渠道矩阵 规划 |
+| [11-前端UI优化调研.md](03-production/11-前端UI优化调研.md) | 前端字号/对比度/多栏导航诊断 + 优化方向（type scale、侧栏 icon rail、响应式、可访问性） |
 
 ### 06-dev-process 开发过程记录（自研落地 / 技术债 / 实施方案）
 | 文档 | 内容 |
