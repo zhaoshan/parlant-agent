@@ -86,8 +86,8 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
       <div className="w-[640px] max-h-[88vh] overflow-auto rounded-xl bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="text-[15px] font-semibold">从 JSON 导入 Agent</h3>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">
+            <h3 className="text-[16px] font-semibold">从 JSON 导入 Agent</h3>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">
               粘贴 agent-definition.json 或选择文件；校验通过后保存为草稿并进入构建页编辑
               <span className="mono ml-1">（POST /api/agents）</span>
             </p>
@@ -98,7 +98,7 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
         {/* 输入区：textarea + 选文件 */}
         <div className="mt-3">
           <textarea
-            className="mono h-[240px] w-full resize-y rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] p-3 text-[11.5px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]"
+            className="mono h-[240px] w-full resize-y rounded-lg border border-[var(--line-strong)] bg-[var(--bg)] p-3 text-[12px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]"
             placeholder='粘贴 JSON…（例如 {"agent": {"id": "onb-xxx", "name": "…", ...}}）'
             value={text}
             onChange={(e) => {
@@ -108,7 +108,7 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
             }}
             spellCheck={false}
           />
-          <div className="mt-2 flex items-center gap-2 text-[11.5px] text-[var(--muted)]">
+          <div className="mt-2 flex items-center gap-2 text-[12px] text-[var(--muted)]">
             <input
               ref={fileRef}
               type="file"
@@ -117,32 +117,32 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
               onChange={(e) => loadFile(e.target.files?.[0])}
             />
             <button
-              className="inline-flex h-7 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[11.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+              className="inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
               onClick={() => fileRef.current?.click()}
             >
               选择文件…
             </button>
-            {fileName && <span className="mono truncate text-[10.5px]">{fileName}</span>}
-            {text && !issues && <span className="ml-auto text-[11px]">点「导入」进行校验</span>}
+            {fileName && <span className="mono truncate text-[11px]">{fileName}</span>}
+            {text && !issues && <span className="ml-auto text-[12px]">点「导入」进行校验</span>}
           </div>
         </div>
 
         {/* 校验结果 */}
         {err && (
-          <div className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5 text-[11.5px] text-[var(--danger)]">{err}</div>
+          <div className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5 text-[12px] text-[var(--danger)]">{err}</div>
         )}
         {issues !== null && (
           <div className="mt-3">
             {errors.length === 0 && warnings.length === 0 && summary && (
               <div className="rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] p-3">
-                <div className="flex items-center gap-2 text-[12px] font-semibold text-[#059669]">
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-[#059669]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" /> 校验通过 · 可导入
-                  <span className="mono ml-auto text-[11px] font-normal text-[#6EE7B7]">✓ {summary.id}</span>
+                  <span className="mono ml-auto text-[12px] font-normal text-[#6EE7B7]">✓ {summary.id}</span>
                 </div>
-                <div className="mt-1 text-[11px] text-[#047857]">{summary.name} · 将保存为草稿并进入构建页编辑</div>
+                <div className="mt-1 text-[12px] text-[#047857]">{summary.name} · 将保存为草稿并进入构建页编辑</div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {Object.entries(summary.counts).map(([k, n]) => (
-                    <span key={k} className="rounded bg-white/70 px-1.5 py-0.5 text-[10.5px] text-[#047857]">
+                    <span key={k} className="rounded bg-white/70 px-1.5 py-0.5 text-[11px] text-[#047857]">
                       {k} <b className="mono">{n}</b>
                     </span>
                   ))}
@@ -151,11 +151,11 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
             )}
             {errors.length > 0 && (
               <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5">
-                <div className="mb-1.5 text-[11.5px] font-semibold text-[var(--danger)]">校验未通过 · {errors.length} 处错误（修复后才能导入）</div>
+                <div className="mb-1.5 text-[12px] font-semibold text-[var(--danger)]">校验未通过 · {errors.length} 处错误（修复后才能导入）</div>
                 <div className="max-h-[150px] overflow-auto">
                   {errors.map((i, idx) => (
-                    <div key={idx} className="flex items-start gap-1.5 py-0.5 text-[11.5px] leading-relaxed text-[var(--danger)]">
-                      <span className="mono mt-px flex-none rounded bg-white/70 px-1 text-[10px]">{i.path}</span>
+                    <div key={idx} className="flex items-start gap-1.5 py-0.5 text-[12px] leading-relaxed text-[var(--danger)]">
+                      <span className="mono mt-px flex-none rounded bg-white/70 px-1 text-[11px]">{i.path}</span>
                       <span>{i.message}</span>
                     </div>
                   ))}
@@ -164,11 +164,11 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
             )}
             {warnings.length > 0 && (
               <div className="mt-2 rounded-lg border border-[#FDE68A] bg-[var(--warning-weak)] p-2.5">
-                <div className="mb-1.5 text-[11.5px] font-semibold text-[var(--warning)]">{warnings.length} 处提示（不阻塞导入，可进构建页修复）</div>
+                <div className="mb-1.5 text-[12px] font-semibold text-[var(--warning)]">{warnings.length} 处提示（不阻塞导入，可进构建页修复）</div>
                 <div className="max-h-[120px] overflow-auto">
                   {warnings.map((i, idx) => (
-                    <div key={idx} className="flex items-start gap-1.5 py-0.5 text-[11.5px] leading-relaxed text-[var(--warning)]">
-                      <span className="mono mt-px flex-none rounded bg-white/70 px-1 text-[10px]">{i.path}</span>
+                    <div key={idx} className="flex items-start gap-1.5 py-0.5 text-[12px] leading-relaxed text-[var(--warning)]">
+                      <span className="mono mt-px flex-none rounded bg-white/70 px-1 text-[11px]">{i.path}</span>
                       <span>{i.message}</span>
                     </div>
                   ))}
@@ -180,13 +180,13 @@ export default function ImportDialog({ onClose, onCreated }: Props) {
 
         {/* 底部操作 */}
         <div className="mt-4 flex items-center gap-2.5 border-t border-[var(--line)] pt-4">
-          <button className="inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink-2)]" onClick={onClose}>
+          <button className="inline-flex h-9 items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[13px] text-[var(--ink-2)]" onClick={onClose}>
             取消
           </button>
-          <span className="ml-1 text-[10.5px] text-[var(--muted)]">若该 Agent 已有草稿，导入将覆盖它</span>
+          <span className="ml-1 text-[11px] text-[var(--muted)]">若该 Agent 已有草稿，导入将覆盖它</span>
           <div className="flex-1" />
           <button
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-[12.5px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-60"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-[13px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-60"
             disabled={!canImport}
             onClick={doImport}
           >

@@ -72,7 +72,7 @@ export default function AuthBootstrap({ children }: { children: ReactNode }) {
 
   if (!booted) {
     return (
-      <div className="grid min-h-screen place-items-center bg-[var(--bg)] text-[13px] text-[var(--muted)]">
+      <div className="grid min-h-screen place-items-center bg-[var(--bg)] text-[14px] text-[var(--muted)]">
         正在进入…
       </div>
     )

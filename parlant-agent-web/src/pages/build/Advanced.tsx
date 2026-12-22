@@ -77,7 +77,7 @@ function EntitySelect(props: { value: string; onChange: (v: string) => void; def
         ))}
       </select>
       {value && !known && (
-        <div className="text-[11px] text-[var(--danger)]">「{value}」不在当前定义内（运行时可能无法解析该关系）</div>
+        <div className="text-[12px] text-[var(--danger)]">「{value}」不在当前定义内（运行时可能无法解析该关系）</div>
       )}
     </div>
   )
@@ -93,9 +93,9 @@ export function Relationships() {
     <div className="flex min-h-0 flex-1">
       <div className="flex w-[460px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
         <div className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
-          <span className="text-[12.5px] font-semibold">关系</span>
-          <span className="mono text-[11px] text-[var(--muted)]">{rows.length}</span>
-          <button className="ml-auto inline-flex h-7 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[11.5px] font-medium text-white" onClick={() => {
+          <span className="text-[13px] font-semibold">关系</span>
+          <span className="mono text-[12px] text-[var(--muted)]">{rows.length}</span>
+          <button className="ml-auto inline-flex h-8 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white" onClick={() => {
             const id = `rel_${Math.random().toString(36).slice(2, 8)}`
             setRows((a) => [...a, { id, source: '', kind: 'dependency', target: '' }])
             setSelected(id)
@@ -104,8 +104,8 @@ export function Relationships() {
         <div className="flex-1 overflow-y-auto">
           {rows.map((r) => (
             <div key={r.id} className={`cursor-pointer border-b border-[var(--line)] px-3.5 py-3 ${r.id === selectedId ? 'bg-[var(--primary-weak)]' : 'hover:bg-[#FAFBFF]'}`} onClick={() => setSelected(r.id)}>
-              <div className="flex items-center gap-1.5 text-[12px]">
-                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-medium text-[var(--primary)]">{r.kind}</span>
+              <div className="flex items-center gap-1.5 text-[13px]">
+                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)]">{r.kind}</span>
                 <span className="mono min-w-0 flex-1 truncate text-[var(--ink)]" title={refLabel(r.source, definition)}>
                   {truncate(refLabel(r.source, definition), 16) || '未指定'}
                 </span>
@@ -114,23 +114,23 @@ export function Relationships() {
                   {truncate(refLabel(r.target, definition), 16) || '未指定'}
                 </span>
               </div>
-              <div className="mono mt-0.5 flex items-center gap-2 text-[10px] text-[var(--muted)]">
+              <div className="mono mt-0.5 flex items-center gap-2 text-[11px] text-[var(--muted)]">
                 <span className="min-w-0 truncate" title={r.source}>{r.source}</span>
                 <span className="shrink-0">{entityKindLabel(r.source)} → {entityKindLabel(r.target)} · {r.id}</span>
                 <span className="min-w-0 truncate text-right" title={r.target}>{r.target}</span>
               </div>
             </div>
           ))}
-          {!rows.length && <div className="px-4 py-14 text-center text-[12px] text-[var(--muted)]">暂无关系</div>}
+          {!rows.length && <div className="px-4 py-14 text-center text-[13px] text-[var(--muted)]">暂无关系</div>}
         </div>
       </div>
       <div className="flex-1 overflow-y-auto bg-[var(--surface)]">
         {cur ? (
           <div className="p-5">
             <div className="mb-4 flex items-center gap-2">
-              <span className="text-[13px] font-semibold">编辑关系</span>
-              <span className="mono text-[10.5px] text-[var(--muted)]">{cur.id}</span>
-              <button className="ml-auto cursor-pointer text-[12px] text-[var(--danger)]" onClick={() => { setRows((a) => a.filter((r) => r.id !== cur.id)); setSelected(null) }}>删除</button>
+              <span className="text-[14px] font-semibold">编辑关系</span>
+              <span className="mono text-[11px] text-[var(--muted)]">{cur.id}</span>
+              <button className="ml-auto cursor-pointer text-[13px] text-[var(--danger)]" onClick={() => { setRows((a) => a.filter((r) => r.id !== cur.id)); setSelected(null) }}>删除</button>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <F label="源实体" hint="本定义内的指南/观察/旅程/工具">
@@ -142,7 +142,7 @@ export function Relationships() {
               <F label="目标实体" hint="本定义内的指南/观察/旅程/工具">
                 <EntitySelect value={cur.target} onChange={(v) => setRows((a) => a.map((r) => r.id === cur.id ? { ...r, target: v } : r))} definition={definition} />
               </F>
-              <div className="flex items-end pb-1 text-[11px] text-[var(--muted)]">
+              <div className="flex items-end pb-1 text-[12px] text-[var(--muted)]">
                 {entityKindLabel(cur.source)} → {entityKindLabel(cur.target)}
               </div>
             </div>
@@ -151,12 +151,12 @@ export function Relationships() {
                 <TextInput rows={2} value={cur.description ?? ''} onChange={(v) => setRows((a) => a.map((r) => r.id === cur.id ? { ...r, description: v } : r))} />
               </F>
             </div>
-            <div className="mt-4 rounded-md border border-[var(--line)] bg-[#FBFBFC] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-2)]">
+            <div className="mt-4 rounded-md border border-[var(--line)] bg-[#FBFBFC] p-2.5 text-[12px] leading-relaxed text-[var(--ink-2)]">
               <b className="text-[var(--ink)]">关系种类说明</b>（docs/02-concepts/08）：蕴含（说 A 即 B）、优先级（优先于）、依赖（依赖某实体）、消歧（消除歧义）。
             </div>
           </div>
         ) : (
-          <div className="px-6 py-20 text-center text-[12.5px] text-[var(--muted)]">选择左侧一条关系进行编辑</div>
+          <div className="px-6 py-20 text-center text-[13px] text-[var(--muted)]">选择左侧一条关系进行编辑</div>
         )}
       </div>
     </div>
@@ -173,9 +173,9 @@ export function Observations() {
     <div className="flex min-h-0 flex-1">
       <div className="flex w-[420px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
         <div className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
-          <span className="text-[12.5px] font-semibold">观察（观察性指南）</span>
-          <span className="mono text-[11px] text-[var(--muted)]">{rows.length}</span>
-          <button className="ml-auto inline-flex h-7 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[11.5px] font-medium text-white" onClick={() => {
+          <span className="text-[13px] font-semibold">观察（观察性指南）</span>
+          <span className="mono text-[12px] text-[var(--muted)]">{rows.length}</span>
+          <button className="ml-auto inline-flex h-8 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white" onClick={() => {
             const id = `obs_${Math.random().toString(36).slice(2, 8)}`
             setRows((a) => [...a, { id, condition: '', action: '', criticality: 'medium', priority: 1, enabled: true }])
             setSelected(id)
@@ -184,25 +184,25 @@ export function Observations() {
         <div className="flex-1 overflow-y-auto">
           {rows.map((o) => (
             <div key={o.id} className={`cursor-pointer border-b border-[var(--line)] p-3 ${o.id === selectedId ? 'bg-[var(--primary-weak)]' : 'hover:bg-[#FAFBFF]'}`} onClick={() => setSelected(o.id)}>
-              <div className="line-clamp-1 text-[12.5px] font-medium text-[var(--ink)]">{o.condition || '（空条件）'}</div>
-              <div className="mt-0.5 line-clamp-1 text-[12px] text-[var(--ink-2)]"><span className="text-[var(--primary)]">→ </span>{o.action}</div>
+              <div className="line-clamp-1 text-[13px] font-medium text-[var(--ink)]">{o.condition || '（空条件）'}</div>
+              <div className="mt-0.5 line-clamp-1 text-[13px] text-[var(--ink-2)]"><span className="text-[var(--primary)]">→ </span>{o.action}</div>
             </div>
           ))}
-          {!rows.length && <div className="px-4 py-14 text-center text-[12px] text-[var(--muted)]">暂无观察（观察性指南在事件流中触发）</div>}
+          {!rows.length && <div className="px-4 py-14 text-center text-[13px] text-[var(--muted)]">暂无观察（观察性指南在事件流中触发）</div>}
         </div>
       </div>
       <div className="flex-1 overflow-y-auto bg-[var(--surface)]">
         {cur ? (
           <div className="p-5">
             <div className="mb-4 flex items-center gap-2">
-              <span className="text-[13px] font-semibold">编辑观察</span>
-              <span className="mono text-[10.5px] text-[var(--muted)]">{cur.id}</span>
-              <button className="ml-auto cursor-pointer text-[12px] text-[var(--danger)]" onClick={() => { setRows((a) => a.filter((o) => o.id !== cur.id)); setSelected(null) }}>删除</button>
+              <span className="text-[14px] font-semibold">编辑观察</span>
+              <span className="mono text-[11px] text-[var(--muted)]">{cur.id}</span>
+              <button className="ml-auto cursor-pointer text-[13px] text-[var(--danger)]" onClick={() => { setRows((a) => a.filter((o) => o.id !== cur.id)); setSelected(null) }}>删除</button>
             </div>
             <F label="观察条件 Condition" hint="对话/事件中观察到该状态时触发" full>
               <TextInput rows={2} value={cur.condition} onChange={(v) => setRows((a) => a.map((o) => o.id === cur.id ? { ...o, condition: v } : o))} />
             </F>
-            <div className="mt-3 rounded-md border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[11.5px] leading-relaxed text-[var(--primary)]">
+            <div className="mt-3 rounded-md border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--primary)]">
               <b>观察性指南（Observational Guideline）</b>：由对话/事件中的"观察"触发，<b>没有 Action</b>——
               命中即标记该状态已发生，不要求智能体执行动作（参考 docs/02-concepts/04-指南Guidelines.md）。
             </div>
@@ -215,12 +215,12 @@ export function Observations() {
               </F>
             </div>
             <div className="mt-3 flex items-center gap-3">
-              <span className="text-[12px] font-medium text-[var(--ink-2)]">启用</span>
+              <span className="text-[13px] font-medium text-[var(--ink-2)]">启用</span>
               <Switch checked={cur.enabled !== false} onChange={(v) => setRows((a) => a.map((o) => o.id === cur.id ? { ...o, enabled: v } : o))} />
             </div>
           </div>
         ) : (
-          <div className="px-6 py-20 text-center text-[12.5px] text-[var(--muted)]">选择左侧一条观察进行编辑</div>
+          <div className="px-6 py-20 text-center text-[13px] text-[var(--muted)]">选择左侧一条观察进行编辑</div>
         )}
       </div>
     </div>

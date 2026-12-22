@@ -12,10 +12,10 @@ function StringList(props: { value: string[]; onChange: (v: string[]) => void; p
       {value.map((item, i) => (
         <div key={i} className="flex items-center gap-2">
           <TextInput value={item} onChange={(v) => set(i, v)} placeholder={placeholder} />
-          <button className="h-8 w-8 flex-none cursor-pointer rounded-md text-[var(--muted)] hover:bg-[#FEF2F2] hover:text-[var(--danger)]" onClick={() => del(i)}>✕</button>
+          <button className="h-9 w-9 flex-none cursor-pointer rounded-md text-[var(--muted)] hover:bg-[#FEF2F2] hover:text-[var(--danger)]" onClick={() => del(i)}>✕</button>
         </div>
       ))}
-      <button className="inline-flex h-7 items-center justify-self-start rounded-md border border-dashed border-[var(--line-strong)] px-2.5 text-[11.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={add}>
+      <button className="inline-flex h-8 items-center justify-self-start rounded-md border border-dashed border-[var(--line-strong)] px-2.5 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={add}>
         ＋ {addLabel}
       </button>
     </div>

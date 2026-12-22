@@ -95,9 +95,9 @@ export default function Journey() {
 
   if (!journey) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-[var(--muted)]">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[14px] text-[var(--muted)]">
         暂无旅程
-        <button className="inline-flex h-8 cursor-pointer items-center rounded-md bg-[var(--primary)] px-4 text-[12.5px] font-medium text-white" onClick={newJourney}>＋ 新建旅程</button>
+        <button className="inline-flex h-9 cursor-pointer items-center rounded-md bg-[var(--primary)] px-4 text-[13px] font-medium text-white" onClick={newJourney}>＋ 新建旅程</button>
       </div>
     )
   }
@@ -118,18 +118,18 @@ export default function Journey() {
       {/* 顶部：旅程选择 + 新建 + 视图切换 */}
       <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-2">
         <Select className="w-[240px] flex-none" value={jid} onChange={(v) => { setJourneyId(v); setSelected(null) }} options={journeys.map((j) => ({ value: j.id, label: j.title }))} />
-        <button className="grid h-6 w-6 flex-none cursor-pointer place-items-center rounded bg-[var(--primary-weak)] text-[14px] text-[var(--primary)]" title="新建旅程" onClick={newJourney}>＋</button>
-        <button className="grid h-6 w-6 flex-none cursor-pointer place-items-center rounded text-[var(--muted)] hover:bg-[#FEF2F2] hover:text-[var(--danger)]" title="删除当前旅程" onClick={deleteJourney}>
+        <button className="grid h-7 w-7 flex-none cursor-pointer place-items-center rounded bg-[var(--primary-weak)] text-[15px] text-[var(--primary)]" title="新建旅程" onClick={newJourney}>＋</button>
+        <button className="grid h-7 w-7 flex-none cursor-pointer place-items-center rounded text-[var(--muted)] hover:bg-[#FEF2F2] hover:text-[var(--danger)]" title="删除当前旅程" onClick={deleteJourney}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z"/></svg>
         </button>
         <div className="ml-2 flex items-center gap-1">
           {(['form', 'graph'] as const).map((v) => (
-            <button key={v} className={`h-7 cursor-pointer rounded-md px-3 text-[12px] ${view === v ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[#F1F5F9]'}`} onClick={() => setView(v)}>
+            <button key={v} className={`h-8 cursor-pointer rounded-md px-3 text-[13px] ${view === v ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[#F1F5F9]'}`} onClick={() => setView(v)}>
               {v === 'form' ? '表单编辑' : '流程图'}
             </button>
           ))}
         </div>
-        <span className="ml-auto text-[11px] text-[var(--muted)]">
+        <span className="ml-auto text-[12px] text-[var(--muted)]">
           {view === 'form' ? '指定当前节点的下一状态（表单）' : '展示 + 校验节点关系（点击节点回表单编辑）'}
         </span>
       </div>
@@ -138,8 +138,8 @@ export default function Journey() {
       <div className="flex-none border-b border-[var(--line)] bg-[var(--surface)]">
         <div className="flex cursor-pointer items-center gap-2 px-4 py-2 hover:bg-[#FAFBFF]" onClick={() => setInfoOpen((v) => !v)}>
           <ChevronDown size={13} className={`transition-transform ${infoOpen ? 'rotate-0' : '-rotate-90'}`} />
-          <span className="text-[12.5px] font-semibold text-[var(--ink)]">基本信息</span>
-          <span className="truncate text-[11.5px] text-[var(--muted)]">
+          <span className="text-[13px] font-semibold text-[var(--ink)]">基本信息</span>
+          <span className="truncate text-[12px] text-[var(--muted)]">
             {journey.title} · 入口 {stateOfTitle(journey.entry_node, states)} · {states.length} 状态 · {journey.priority ?? 0} 优先级
             {infoOpen ? '' : '（点击展开编辑）'}
           </span>
@@ -175,36 +175,36 @@ export default function Journey() {
       <div className="flex min-h-0 flex-1">
         {/* 状态列表 */}
         <div className="flex w-[280px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
-          <div className="flex items-center px-3 py-2 text-[11px] font-semibold text-[var(--muted)]">
+          <div className="flex items-center px-3 py-2 text-[12px] font-semibold text-[var(--muted)]">
             状态（{filteredStates.length}{filterQ ? ` / ${states.length}` : ''}）
-            <button className="ml-auto cursor-pointer text-[11px] font-normal text-[var(--primary)]" onClick={() => { const id = uniqueGid('sta', takenIds); update((d) => { const j = d.journeys!.journeys.find((x) => x.id === journey.id); j?.states?.push({ id, title: '新节点', type: 'chat', chat_state: '', transitions: [] }) }); setSelected(id) }}>＋ 新建节点</button>
+            <button className="ml-auto cursor-pointer text-[12px] font-normal text-[var(--primary)]" onClick={() => { const id = uniqueGid('sta', takenIds); update((d) => { const j = d.journeys!.journeys.find((x) => x.id === journey.id); j?.states?.push({ id, title: '新节点', type: 'chat', chat_state: '', transitions: [] }) }); setSelected(id) }}>＋ 新建节点</button>
           </div>
           <div className="px-2 pb-1.5">
             <div className="relative">
               <svg className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[var(--muted)]" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               <input
-                className="h-7 w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] pl-7 pr-6 text-[11.5px] outline-none focus:border-[var(--primary-line)]"
+                className="h-8 w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] pl-7 pr-6 text-[12px] outline-none focus:border-[var(--primary-line)]"
                 placeholder="筛选 id / 名称"
                 value={stateFilter}
                 onChange={(e) => setStateFilter(e.target.value)}
               />
               {filterQ && (
-                <button className="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--ink)]" title="清空筛选" onClick={() => setStateFilter('')}>✕</button>
+                <button className="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer text-[13px] text-[var(--muted)] hover:text-[var(--ink)]" title="清空筛选" onClick={() => setStateFilter('')}>✕</button>
               )}
             </div>
           </div>
           <div className="flex-1 overflow-y-auto px-2 pb-2">
-            {filteredStates.length === 0 && <div className="px-3 py-6 text-center text-[11.5px] text-[var(--muted)]">无匹配状态</div>}
+            {filteredStates.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-[var(--muted)]">无匹配状态</div>}
             {filteredStates.map((s) => {
               const color = NODE_COLOR[s.type] ?? NODE_COLOR.chat
               return (
                 <div key={s.id} className={`mb-0.5 flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 ${selectedId === s.id ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]' : 'border-transparent hover:bg-[var(--bg)]'}`} onClick={() => setSelected(s.id)}>
                   <span className="h-2 w-2 flex-none rounded-full" style={{ background: color.text }} />
                   <div className="min-w-0">
-                    <div className="truncate text-[12.5px] font-medium text-[var(--ink)]">{s.title}</div>
-                    <div className="mono text-[10px] text-[var(--muted)]">{s.type} · {(s.transitions ?? []).length} 出边</div>
+                    <div className="truncate text-[13px] font-medium text-[var(--ink)]">{s.title}</div>
+                    <div className="mono text-[11px] text-[var(--muted)]">{s.type} · {(s.transitions ?? []).length} 出边</div>
                   </div>
-                  {s.id === journey.entry_node && <span className="ml-auto rounded bg-[#1E293B] px-1 py-0.5 text-[8.5px] font-bold text-white">ENTRY</span>}
+                  {s.id === journey.entry_node && <span className="ml-auto rounded bg-[#1E293B] px-1 py-0.5 text-[11px] font-bold text-white">ENTRY</span>}
                 </div>
               )
             })}
@@ -219,9 +219,9 @@ export default function Journey() {
               {curState ? (
                 <div className="p-5">
                   <div className="mb-4 flex items-center gap-2">
-                    <span className="text-[13px] font-semibold">编辑节点</span>
-                    <span className="mono text-[10.5px] text-[var(--muted)]">{curState.id}</span>
-                    <button className="ml-auto cursor-pointer text-[12px] text-[var(--danger)]" onClick={() => { update((d) => { const j = d.journeys!.journeys.find((x) => x.id === journey.id); j!.states = j!.states!.filter((s) => s.id !== curState.id) }); setSelected(null) }}>删除节点</button>
+                    <span className="text-[14px] font-semibold">编辑节点</span>
+                    <span className="mono text-[11px] text-[var(--muted)]">{curState.id}</span>
+                    <button className="ml-auto cursor-pointer text-[13px] text-[var(--danger)]" onClick={() => { update((d) => { const j = d.journeys!.journeys.find((x) => x.id === journey.id); j!.states = j!.states!.filter((s) => s.id !== curState.id) }); setSelected(null) }}>删除节点</button>
                   </div>
                   {/* 左右两栏 6:4：左=节点属性，右=转移配置 */}
                   <div className="grid grid-cols-[3fr_2fr] gap-5 max-lg:grid-cols-1">
@@ -271,7 +271,7 @@ export default function Journey() {
                     </div>
                     <div className="min-w-0">
                   <div>
-                    <div className="mb-2 border-b border-[var(--line)] pb-1.5 text-[11px] font-semibold text-[var(--ink-2)]">下一状态（转移）Transitions</div>
+                    <div className="mb-2 border-b border-[var(--line)] pb-1.5 text-[12px] font-semibold text-[var(--ink-2)]">下一状态（转移）Transitions</div>
                     <div className="flex flex-col gap-2">
                       {(curState.transitions ?? []).map((t, i) => {
                         const setTr = (patch: Record<string, unknown>) => {
@@ -282,13 +282,13 @@ export default function Journey() {
                         return (
                           <div key={i} className="rounded-md border border-[var(--line)] bg-[#FBFBFC] p-2.5">
                             <div className="flex items-center gap-2">
-                              <span className="w-[64px] flex-none whitespace-nowrap text-[11.5px] text-[var(--ink-2)]">当条件</span>
-                              <input className="h-7 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] px-2 text-[11.5px] outline-none" placeholder="转移条件，如：用户选择一个合同后" value={t.condition ?? ''} onChange={(e) => setTr({ condition: e.target.value })} />
+                              <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">当条件</span>
+                              <input className="h-8 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] px-2 text-[12px] outline-none" placeholder="转移条件，如：用户选择一个合同后" value={t.condition ?? ''} onChange={(e) => setTr({ condition: e.target.value })} />
                             </div>
                             <div className="mt-1.5 flex items-center gap-2">
-                              <span className="w-[64px] flex-none whitespace-nowrap text-[11.5px] text-[var(--ink-2)]">→ 到状态</span>
+                              <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">→ 到状态</span>
                               <Select className="min-w-0" value={t.to ?? ''} onChange={(v) => setTr({ to: v })} options={nextStateOptions} />
-                              <button className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={() => updateState(curState.id, { transitions: (curState.transitions ?? []).filter((_, j) => j !== i) })}>✕</button>
+                              <button className="cursor-pointer text-[13px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={() => updateState(curState.id, { transitions: (curState.transitions ?? []).filter((_, j) => j !== i) })}>✕</button>
                             </div>
                             <div className="mt-2">
                               <F label="绑定话术 Canned Responses" hint="转移命中时强制话术（SDK 支持，生效）">
@@ -296,17 +296,17 @@ export default function Journey() {
                               </F>
                             </div>
                             <div className="mt-2 flex flex-wrap items-center gap-3">
-                              <label className="flex items-center gap-1.5 whitespace-nowrap text-[11.5px] text-[var(--ink-2)]">
+                              <label className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
                                 超时分支
                                 <Switch checked={t.timeout_branch ?? false} onChange={(v) => setTr({ timeout_branch: v })} />
                               </label>
-                              <div className="flex items-center gap-1.5 whitespace-nowrap text-[11.5px] text-[var(--ink-2)]">
+                              <div className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
                                 响应模式
                                 <Select className="w-[110px] flex-none" value={t.response_mode ?? 'inherit'} onChange={(v) => setTr({ response_mode: v })} options={[{ value: 'inherit', label: 'inherit' }, { value: 'compose', label: 'compose' }, { value: 'strict', label: 'strict' }, { value: 'loose', label: 'loose' }]} />
                               </div>
-                              <span className="text-[10.5px] text-[var(--muted)]">关键词（schema）</span>
+                              <span className="text-[11px] text-[var(--muted)]">关键词（schema）</span>
                             </div>
-                            <div className="mt-1 text-[10.5px] leading-relaxed text-[var(--muted)]">
+                            <div className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
                               响应模式 / 超时分支 / 关键词 为 schema 字段（v3.3.1 引擎未消费，仅随定义保存）
                             </div>
                             <div className="mt-1.5">
@@ -315,14 +315,14 @@ export default function Journey() {
                           </div>
                         )
                       })}
-                      <button className="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-dashed border-[var(--line-strong)] text-[11.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => updateState(curState.id, { transitions: [...(curState.transitions ?? []), { transition_id: uniqueGid('tr', takenTrIds), condition: '', to: '' }] })}>＋ 添加下一状态</button>
+                      <button className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-dashed border-[var(--line-strong)] text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => updateState(curState.id, { transitions: [...(curState.transitions ?? []), { transition_id: uniqueGid('tr', takenTrIds), condition: '', to: '' }] })}>＋ 添加下一状态</button>
                     </div>
                   </div>
                     </div>
                   </div>
                 </div>
               ) : (
-                <div className="px-6 py-20 text-center text-[12.5px] text-[var(--muted)]">选择左侧节点进行编辑（或切换"流程图"查看整体）</div>
+                <div className="px-6 py-20 text-center text-[13px] text-[var(--muted)]">选择左侧节点进行编辑（或切换"流程图"查看整体）</div>
               )}
             </div>
           ) : (
@@ -612,27 +612,27 @@ function GraphView(props: { journey: JourneyDef; agentId: string | null; selecte
       {warnings.length > 0 && (
         <div className="flex flex-wrap gap-1.5 border-b border-[var(--line)] bg-[var(--warning-weak)] px-4 py-2">
           {warnings.map((w, i) => (
-            <span key={i} className="rounded bg-white/60 px-1.5 py-0.5 text-[10.5px] text-[var(--warning)]">{w}</span>
+            <span key={i} className="rounded bg-white/60 px-1.5 py-0.5 text-[11px] text-[var(--warning)]">{w}</span>
           ))}
         </div>
       )}
       <div className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-1.5">
         {selEdge ? (
           <>
-            <span className="text-[11px] text-[var(--primary)]">
+            <span className="text-[12px] text-[var(--primary)]">
               已选连线：{stateOfTitle(selEdge.from, journey.states ?? [])} → {stateOfTitle(selEdge.to, journey.states ?? [])}
               　点两端节点的边中点圆点调整挂载（再点同一圆点恢复自动）· Esc/点空白取消
             </span>
             <button
-              className="inline-flex h-7 cursor-pointer items-center rounded-md border border-[var(--line-strong)] px-2.5 text-[11.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+              className="inline-flex h-8 cursor-pointer items-center rounded-md border border-[var(--line-strong)] px-2.5 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
               onClick={() => clearAnchors(selEdge.key)}
             >恢复自动</button>
           </>
         ) : (
-          <span className="text-[11px] text-[var(--muted)]">拖拽节点调整布局（自动保存）· 点击节点编辑 · 点击连线调整挂载点 · hover 高亮关联边</span>
+          <span className="text-[12px] text-[var(--muted)]">拖拽节点调整布局（自动保存）· 点击节点编辑 · 点击连线调整挂载点 · hover 高亮关联边</span>
         )}
         <button
-          className="ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--line-strong)] px-2.5 text-[11.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+          className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[var(--line-strong)] px-2.5 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
           title="节点位置回到自动布局（清空已保存的拖拽坐标；连线挂载点保留）"
           onClick={() => { persistLayout(anchors, {}); setPositions(new Map(layout)) }}
         >重置布局</button>
@@ -693,12 +693,12 @@ function GraphView(props: { journey: JourneyDef; agentId: string | null; selecte
                 onMouseLeave={() => setHoverId((h) => (h === s.id ? null : h))}
               >
                 <div className="flex items-center gap-1">
-                  <span className="rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase" style={{ background: color.text, color: '#fff' }}>{s.type}</span>
-                  {s.id === journey.entry_node && <span className="rounded bg-[#1E293B] px-1 py-0.5 text-[8.5px] font-bold text-white">ENTRY</span>}
-                  <span className="mono ml-auto text-[9px] text-[var(--muted)]">{s.id.slice(0, 6)}</span>
+                  <span className="rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase" style={{ background: color.text, color: '#fff' }}>{s.type}</span>
+                  {s.id === journey.entry_node && <span className="rounded bg-[#1E293B] px-1 py-0.5 text-[11px] font-bold text-white">ENTRY</span>}
+                  <span className="mono ml-auto text-[11px] text-[var(--muted)]">{s.id.slice(0, 6)}</span>
                 </div>
-                <div className="mt-1 text-[12px] font-semibold" style={{ color: color.text }}>{s.title}</div>
-                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[var(--ink-2)]">{(s.chat_state || s.tool_instruction || s.description) || ''}</div>
+                <div className="mt-1 text-[13px] font-semibold" style={{ color: color.text }}>{s.title}</div>
+                <div className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--ink-2)]">{(s.chat_state || s.tool_instruction || s.description) || ''}</div>
               </div>
             )
           })}

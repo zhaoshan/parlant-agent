@@ -51,8 +51,8 @@ export default function CreateDialog({ onClose, onCreated }: Props) {
       <div className="w-[480px] rounded-xl bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="text-[15px] font-semibold">创建新的 Agent</h3>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">
+            <h3 className="text-[16px] font-semibold">创建新的 Agent</h3>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">
               先生成一份空定义（各组件留空表），保存为草稿后进入构建页逐步配置
               <span className="mono ml-1">（POST /api/agents）</span>
             </p>
@@ -62,13 +62,13 @@ export default function CreateDialog({ onClose, onCreated }: Props) {
 
         <div className="mt-4 space-y-3.5">
           <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-[var(--ink-2)]">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">
               Agent 名称<span className="text-[var(--danger)]">*</span>
             </label>
             <input
               ref={nameRef}
               autoFocus
-              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]"
+              className="h-9 w-full rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]"
               placeholder="如：提前结清助手"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -76,12 +76,12 @@ export default function CreateDialog({ onClose, onCreated }: Props) {
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-[var(--ink-2)]">
+            <label className="text-[13px] font-medium text-[var(--ink-2)]">
               Agent id<span className="text-[var(--danger)]">*</span>
               <span className="ml-1 font-normal text-[var(--muted)]">唯一标识，创建后不可改；默认随机生成，可自行修改</span>
             </label>
             <input
-              className={`mono h-9 w-full rounded-md border px-2.5 text-[12px] text-[var(--ink)] outline-none focus:shadow-[0_0_0_3px_var(--primary-weak)] ${
+              className={`mono h-9 w-full rounded-md border px-2.5 text-[13px] text-[var(--ink)] outline-none focus:shadow-[0_0_0_3px_var(--primary-weak)] ${
                 dupId ? 'border-[#F87171] focus:border-[#F87171]' : 'border-[var(--line-strong)] focus:border-[var(--primary)]'
               }`}
               placeholder="agent-xxxxxx"
@@ -89,7 +89,7 @@ export default function CreateDialog({ onClose, onCreated }: Props) {
               onChange={(e) => setId(e.target.value)}
             />
             {dupId && (
-              <div className="text-[11px] text-[var(--danger)]">
+              <div className="text-[12px] text-[var(--danger)]">
                 agent_id 已被占用（{dupId}）——重复 id 会当作「保存草稿」覆盖该 Agent，请改用其它 id
               </div>
             )}
@@ -97,21 +97,21 @@ export default function CreateDialog({ onClose, onCreated }: Props) {
         </div>
 
         {err && (
-          <div className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5 text-[11.5px] text-[var(--danger)]">
+          <div className="mt-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] p-2.5 text-[12px] text-[var(--danger)]">
             {err}
-            <div className="mt-0.5 text-[11px] opacity-70">可改用其它 agent_id 或名称重试</div>
+            <div className="mt-0.5 text-[12px] opacity-70">可改用其它 agent_id 或名称重试</div>
           </div>
         )}
 
         <div className="mt-5 flex items-center justify-end gap-2">
           <button
-            className="inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+            className="inline-flex h-9 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
             onClick={onClose}
           >
             取消
           </button>
           <button
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 text-[12.5px] font-medium text-white hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3.5 text-[13px] font-medium text-white hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-40"
             onClick={doCreate}
             disabled={!canCreate}
           >

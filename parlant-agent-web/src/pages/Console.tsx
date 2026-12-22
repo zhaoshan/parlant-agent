@@ -242,27 +242,27 @@ export default function Console() {
   return (
     <div className="flex h-screen min-w-0 flex-col">
       {/* topbar */}
-      <div className="flex h-[52px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4">
-        <div className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--warning-weak)] text-[13px] font-semibold text-[var(--warning)]">
+      <div className="flex h-[56px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4">
+        <div className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--warning-weak)] text-[14px] font-semibold text-[var(--warning)]">
           坐
         </div>
         <div>
-          <div className="text-[13px] font-semibold">人工坐席台</div>
-          <div className="mono text-[11px] text-[var(--muted)]">
+          <div className="text-[14px] font-semibold">人工坐席台</div>
+          <div className="mono text-[12px] text-[var(--muted)]">
             {currentUser.user_name}（{currentUser.user_id}）
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="mx-auto mt-3 flex w-[min(920px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#F3C2C2] bg-[#FEF2F2] px-3.5 py-2.5 text-[12px] text-[var(--danger)]">
+        <div className="mx-auto mt-3 flex w-[min(920px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#F3C2C2] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
           <span className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--danger)]" />
           {error}
           <button className="ml-auto text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setError(null)}>✕</button>
         </div>
       )}
       {notice && (
-        <div className="mx-auto mt-3 flex w-[min(920px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#B7E4C7] bg-[var(--success-weak)] px-3.5 py-2.5 text-[12px] text-[var(--success)]">
+        <div className="mx-auto mt-3 flex w-[min(920px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#B7E4C7] bg-[var(--success-weak)] px-3.5 py-2.5 text-[13px] text-[var(--success)]">
           <span className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--success)]" />
           {notice}
           <button className="ml-auto text-[var(--muted)] hover:text-[var(--ink)]" onClick={() => setNotice(null)}>✕</button>
@@ -278,7 +278,7 @@ export default function Console() {
               {(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
                 <button
                   key={s}
-                  className={`h-7 flex-1 rounded-md px-2 text-[12px] font-medium transition ${
+                  className={`h-8 flex-1 rounded-md px-2 text-[13px] font-medium transition ${
                     scope === s ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                   onClick={() => setScope(s)}
@@ -293,13 +293,13 @@ export default function Console() {
                 <path d="M21 21l-4.35-4.35" />
               </svg>
               <input
-                className="flex-1 border-0 bg-transparent text-[12px] text-[var(--ink)] outline-none"
+                className="flex-1 border-0 bg-transparent text-[13px] text-[var(--ink)] outline-none"
                 placeholder="搜索会话…"
                 value={kw}
                 onChange={(e) => setKw(e.target.value)}
               />
             </div>
-            <div className="mt-1.5 px-0.5 text-[11px] text-[var(--muted)]">
+            <div className="mt-1.5 px-0.5 text-[12px] text-[var(--muted)]">
               {SCOPE_LABEL[scope]}（{kwTrim ? `${shownQueue.length}/${queue.length}` : queue.length}）
             </div>
           </div>
@@ -318,12 +318,12 @@ export default function Console() {
                 }}
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
+                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
                     {s.title ?? '未命名会话'}
                   </span>
                   {scope === 'pending' && (
                     <button
-                      className="ml-auto flex-none cursor-pointer rounded-md bg-[var(--primary)] px-2 py-0.5 text-[10.5px] font-medium text-white hover:opacity-85"
+                      className="ml-auto flex-none cursor-pointer rounded-md bg-[var(--primary)] px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-85"
                       onClick={(e) => {
                         e.stopPropagation()
                         claim(s)
@@ -333,18 +333,18 @@ export default function Console() {
                     </button>
                   )}
                   {scope === 'mine' && s.human_agent_id === currentUser.user_id && (
-                    <span className="ml-auto flex-none rounded bg-[var(--primary-weak)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--primary)]">我</span>
+                    <span className="ml-auto flex-none rounded bg-[var(--primary-weak)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--primary)]">我</span>
                   )}
                 </span>
                 {s.preview && (
-                  <span className="mt-0.5 block truncate text-[11.5px] text-[var(--ink-2)]">{s.preview}</span>
+                  <span className="mt-0.5 block truncate text-[12px] text-[var(--ink-2)]">{s.preview}</span>
                 )}
-                <span className="mono mt-0.5 block text-[10px] text-[var(--muted)]">
+                <span className="mono mt-0.5 block text-[11px] text-[var(--muted)]">
                   {s.session_id} · {s.agent_id}
                   {s.handoff_at && ` · ${new Date(s.handoff_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`}
                 </span>
                 {scope === 'closed' && (
-                  <span className="mt-0.5 block text-[10.5px] text-[var(--muted)]">
+                  <span className="mt-0.5 block text-[11px] text-[var(--muted)]">
                     {s.returned_at
                       ? `已由 ${s.human_agent_id ?? '—'} 交还 AI · ${new Date(s.returned_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
                       : `会话已结束${s.human_agent_id ? ` · 处理人 ${s.human_agent_id}` : ''}`}
@@ -353,7 +353,7 @@ export default function Console() {
               </div>
             ))}
             {!shownQueue.length && (
-              <div className="px-4 py-8 text-center text-[12px] text-[var(--muted)]">
+              <div className="px-4 py-8 text-center text-[13px] text-[var(--muted)]">
                 {kw.trim()
                   ? '无匹配会话'
                   : scope === 'pending'
@@ -369,13 +369,13 @@ export default function Console() {
         {/* 会话视图 + 回复区 */}
         <section className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
           {!activeId ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--muted)]">
+            <div className="flex flex-1 items-center justify-center text-[14px] text-[var(--muted)]">
               从左侧队列选择一个会话
             </div>
           ) : (
             <>
               {/* 会话状态条 */}
-              <div className="flex flex-none items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-6 py-2 text-[12px]">
+              <div className="flex flex-none items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-6 py-2 text-[13px]">
                 <span className={`h-1.5 w-1.5 rounded-full ${activeLedger?.mode === 'manual' ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'}`} />
                 {activeLedger?.mode === 'manual'
                   ? mine
@@ -384,10 +384,10 @@ export default function Console() {
                       ? `人工服务中 · 坐席 ${activeLedger.human_agent_id} 处理中`
                       : '人工服务中 · 待认领'
                   : '已交还 AI 自动回复'}
-                <span className="mono ml-auto text-[10.5px] text-[var(--muted)]">{activeId}</span>
+                <span className="mono ml-auto text-[11px] text-[var(--muted)]">{activeId}</span>
                 {activeLedger?.mode === 'manual' && mine && (
                   <button
-                    className="rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+                    className="rounded-md border border-[var(--line-strong)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
                     onClick={returnToAi}
                   >
                     交还 AI
@@ -395,7 +395,7 @@ export default function Console() {
                 )}
                 {activeLedger?.mode === 'manual' && !mine && !activeLedger?.human_agent_id && (
                   <button
-                    className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:opacity-85"
+                    className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-85"
                     onClick={() => activeLedger && claim(activeLedger)}
                   >
                     认领本会话
@@ -408,17 +408,17 @@ export default function Console() {
                 <div className="mx-auto flex max-w-[720px] flex-col gap-4">
                   {messages.map((m) => (
                     <div key={m.message_id} className={`flex flex-col gap-1.5 ${m.role === 'customer' ? 'items-start' : 'items-end'}`}>
-                      <div className={`flex items-center gap-1.5 text-[11.5px] text-[var(--muted)] ${m.role === 'agent' ? 'flex-row-reverse' : ''}`}>
+                      <div className={`flex items-center gap-1.5 text-[12px] text-[var(--muted)] ${m.role === 'agent' ? 'flex-row-reverse' : ''}`}>
                         {m.role === 'customer' ? m.user_name ?? '客户' : m.sender_type === 'human' ? `人工客服${m.human_agent_name ? `·${m.human_agent_name}` : ''}` : m.agent_name ?? 'AI'}
                         {m.role === 'agent' && m.sender_type === 'human' && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--warning)]">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning)]">
                             <span className="h-1 w-1 rounded-full bg-[var(--warning)]" />
                             人工
                           </span>
                         )}
                       </div>
                       <div
-                        className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                        className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
                           m.role === 'customer'
                             ? 'rounded-tl border border-[var(--line)] bg-[var(--surface)]'
                             : m.sender_type === 'human'
@@ -437,7 +437,7 @@ export default function Console() {
               <div className="flex-none border-t border-[var(--line)] bg-[var(--surface)] px-8 pb-4 pt-3">
                 <div className="mx-auto max-w-[720px]">
                   {!canReply && (
-                    <div className="mb-2 text-[11.5px] text-[var(--muted)]">
+                    <div className="mb-2 text-[12px] text-[var(--muted)]">
                       {activeLedger?.mode !== 'manual'
                         ? '会话已交还 AI，人工回复已停用'
                         : '认领该会话后才能回复'}
@@ -447,13 +447,13 @@ export default function Console() {
                     {/* 发送模式切换：显式人工（客户可见标识）/ 无痕代发（呈现为 AI） */}
                     <div className="flex flex-none items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-0.5">
                       <button
-                        className={`h-6.5 rounded-md px-2.5 text-[11px] font-medium transition ${explicit ? 'bg-[var(--surface)] text-[var(--warning)] shadow-sm' : 'text-[var(--muted)]'}`}
+                        className={`h-7.5 rounded-md px-2.5 text-[12px] font-medium transition ${explicit ? 'bg-[var(--surface)] text-[var(--warning)] shadow-sm' : 'text-[var(--muted)]'}`}
                         onClick={() => setExplicit(true)}
                       >
                         显式人工
                       </button>
                       <button
-                        className={`h-6.5 rounded-md px-2.5 text-[11px] font-medium transition ${!explicit ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm' : 'text-[var(--muted)]'}`}
+                        className={`h-7.5 rounded-md px-2.5 text-[12px] font-medium transition ${!explicit ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm' : 'text-[var(--muted)]'}`}
                         onClick={() => setExplicit(false)}
                       >
                         无痕代发
@@ -461,7 +461,7 @@ export default function Console() {
                     </div>
                     <div className="flex flex-1 items-center rounded-xl border border-[var(--line-strong)] bg-white px-3.5 py-2 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
                       <textarea
-                        className="max-h-[120px] min-h-[20px] flex-1 resize-none border-0 bg-transparent text-[13px] leading-relaxed text-[var(--ink)] outline-none disabled:opacity-50"
+                        className="max-h-[120px] min-h-[20px] flex-1 resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--ink)] outline-none disabled:opacity-50"
                         rows={1}
                         placeholder={canReply ? '输入回复…（Enter 发送）' : '认领后可回复'}
                         value={input}
@@ -475,7 +475,7 @@ export default function Console() {
                         }}
                       />
                       <button
-                        className="grid h-8 w-8 flex-none cursor-pointer place-items-center rounded-lg bg-[var(--primary)] text-white disabled:cursor-not-allowed disabled:bg-[#A5B4FC]"
+                        className="grid h-9 w-9 flex-none cursor-pointer place-items-center rounded-lg bg-[var(--primary)] text-white disabled:cursor-not-allowed disabled:bg-[#A5B4FC]"
                         disabled={!canReply || !input.trim()}
                         onClick={send}
                       >
@@ -483,7 +483,7 @@ export default function Console() {
                       </button>
                     </div>
                   </div>
-                  <div className="mt-1.5 text-[10.5px] text-[var(--muted)]">
+                  <div className="mt-1.5 text-[11px] text-[var(--muted)]">
                     {explicit ? '显式人工：客户侧消息带「人工客服·昵称」标识' : '无痕代发：客户侧呈现为 AI 回复，无人工标识'}
                   </div>
                 </div>

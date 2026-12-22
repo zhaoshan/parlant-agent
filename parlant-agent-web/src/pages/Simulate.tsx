@@ -237,9 +237,9 @@ export default function Simulate() {
   return (
     <div className="flex h-screen min-w-0 flex-col">
       {/* topbar */}
-      <div className="flex h-[52px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-3 pl-4">
+      <div className="flex h-[56px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-3 pl-4">
         <button
-          className="grid h-8 w-8 place-items-center rounded-md text-[var(--muted)] hover:bg-[#EDF0F4] hover:text-[var(--ink)]"
+          className="grid h-9 w-9 place-items-center rounded-md text-[var(--muted)] hover:bg-[#EDF0F4] hover:text-[var(--ink)]"
           title="收起/展开会话列表"
           onClick={() => setSessCollapsed((v) => !v)}
         >
@@ -249,18 +249,18 @@ export default function Simulate() {
           </svg>
         </button>
         <div className="flex items-center gap-2.5">
-          <div className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--primary-weak)] text-[13px] font-semibold text-[var(--primary)]">
+          <div className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--primary-weak)] text-[14px] font-semibold text-[var(--primary)]">
             {agentInitial(currentAgent)}
           </div>
           <div>
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+            <div className="flex items-center gap-1.5 text-[14px] font-semibold">
               {currentAgent?.name || currentAgent?.agent_id || '未选择 Agent'}
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" />
             </div>
-            <div className="mono text-[11px] text-[var(--muted)]">{currentAgent?.agent_id}</div>
+            <div className="mono text-[12px] text-[var(--muted)]">{currentAgent?.agent_id}</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 border-l border-[var(--line)] pl-4 text-[12.5px] text-[var(--ink-2)]">
+        <div className="flex items-center gap-1.5 border-l border-[var(--line)] pl-4 text-[13px] text-[var(--ink-2)]">
           会话 · <b className="text-[var(--ink)]">{activeId ? sessions.find((s) => s.session_id === activeId)?.title ?? activeId.slice(0, 8) : '—'}</b>
         </div>
         <div className="ml-auto flex items-center gap-2">
@@ -268,7 +268,7 @@ export default function Simulate() {
             <TraceIcon size={13} /> langfuse 链路
           </button>
           <button
-            className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
             onClick={() => setDialogOpen(true)}
           >
             新对话
@@ -284,9 +284,9 @@ export default function Simulate() {
           }`}
         >
           <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-3">
-            <span className="flex-1 text-[13px] font-semibold">会话列表</span>
+            <span className="flex-1 text-[14px] font-semibold">会话列表</span>
             <button
-              className="inline-flex h-6.5 items-center rounded-md bg-[var(--primary-weak)] px-2 text-[11.5px] font-medium text-[var(--primary)] hover:bg-[#E0E7FF]"
+              className="inline-flex h-7.5 items-center rounded-md bg-[var(--primary-weak)] px-2 text-[12px] font-medium text-[var(--primary)] hover:bg-[#E0E7FF]"
               onClick={() => setDialogOpen(true)}
             >
               ＋ 新对话
@@ -298,7 +298,7 @@ export default function Simulate() {
               <path d="M21 21l-4.35-4.35" />
             </svg>
             <input
-              className="flex-1 border-0 bg-transparent text-[12px] text-[var(--ink)] outline-none"
+              className="flex-1 border-0 bg-transparent text-[13px] text-[var(--ink)] outline-none"
               placeholder="搜索会话…"
               value={kw}
               onChange={(e) => setKw(e.target.value)}
@@ -316,7 +316,7 @@ export default function Simulate() {
                 onClick={() => openSession(s.session_id, s.valid, s.invalid_reason, s.mode)}
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[12.5px] font-semibold text-[var(--ink)]">
+                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
                     <span
                       className={`mr-1 inline-block h-1.5 w-1.5 flex-none rounded-full ${
                         s.valid ? 'bg-[var(--success)]' : 'bg-[var(--muted)]'
@@ -325,9 +325,9 @@ export default function Simulate() {
                     {s.title ?? '未命名会话'}
                   </span>
                   {s.agent_status === 'draft' && (
-                    <span className="flex-none rounded bg-[var(--warning-weak)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--warning)]">草稿</span>
+                    <span className="flex-none rounded bg-[var(--warning-weak)] px-1 py-0.5 text-[11px] font-medium text-[var(--warning)]">草稿</span>
                   )}
-                  <span className="ml-auto text-[10.5px] text-[var(--muted)]">
+                  <span className="ml-auto text-[11px] text-[var(--muted)]">
                     {s.valid ? '进行中' : s.invalid_reason === 'timeout' ? '超时' : '已结束'}
                   </span>
                   <button
@@ -341,11 +341,11 @@ export default function Simulate() {
                     ✕
                   </button>
                 </span>
-                <span className="mono mt-0.5 block text-[10px] text-[var(--muted)]">{s.session_id}</span>
+                <span className="mono mt-0.5 block text-[11px] text-[var(--muted)]">{s.session_id}</span>
               </div>
             ))}
             {!shownSessions.length && (
-              <div className="px-4 py-8 text-center text-[12px] text-[var(--muted)]">暂无会话，点「新对话」开始</div>
+              <div className="px-4 py-8 text-center text-[13px] text-[var(--muted)]">暂无会话，点「新对话」开始</div>
             )}
           </div>
         </aside>
@@ -353,7 +353,7 @@ export default function Simulate() {
         {/* 对话主区 */}
         <section className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
           {deadSession && (
-            <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#E7C08B] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[12px] text-[var(--warning)]">
+            <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#E7C08B] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[13px] text-[var(--warning)]">
               <span className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--warning)]" />
               {invalidReason === 'timeout'
                 ? '该会话已超时结束（超过 1 天未活跃，自动失效）：历史消息可查看，继续提问请新建会话。'
@@ -361,7 +361,7 @@ export default function Simulate() {
             </div>
           )}
           {!deadSession && manual && (
-            <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[12px] text-[var(--warning)]">
+            <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[13px] text-[var(--warning)]">
               <span className="h-1.5 w-1.5 flex-none animate-pulse rounded-full bg-[var(--warning)]" />
               人工服务中：AI 已停止自动回复，您发送的消息将由人工客服在坐席台查看并回复。
             </div>
@@ -373,17 +373,17 @@ export default function Simulate() {
                 const isHuman = m.role === 'agent' && m.sender_type === 'human'
                 return (
                 <div key={m.message_id} className={`flex flex-col gap-1.5 ${m.role === 'customer' ? 'items-start' : 'items-end'}`}>
-                  <div className={`flex items-center gap-1.5 text-[11.5px] text-[var(--muted)] ${m.role === 'agent' ? 'flex-row-reverse' : ''}`}>
+                  <div className={`flex items-center gap-1.5 text-[12px] text-[var(--muted)] ${m.role === 'agent' ? 'flex-row-reverse' : ''}`}>
                     {m.role === 'customer' ? m.user_name ?? '用户' : m.agent_name ?? 'Agent'}
                     {isHuman && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--warning)]">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning)]">
                         <span className="h-1 w-1 rounded-full bg-[var(--warning)]" />
                         人工客服{m.human_agent_name ? `·${m.human_agent_name}` : ''}
                       </span>
                     )}
                   </div>
                   <div
-                    className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                    className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
                       m.role === 'customer'
                         ? 'rounded-tl border border-[var(--line)] bg-[var(--surface)]'
                         : isHuman
@@ -396,11 +396,11 @@ export default function Simulate() {
                   </div>
                   {handoff && (
                     <div className="flex w-[72%] flex-col gap-1.5 rounded-xl border border-[var(--warning-line,var(--line))] bg-[var(--surface)] px-3.5 py-3">
-                      <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ink)]">
+                      <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ink)]">
                         <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--warning,var(--primary))]" />
                         已转接人工客服
                       </div>
-                      <div className="text-[12px] leading-relaxed text-[var(--muted)]">
+                      <div className="text-[13px] leading-relaxed text-[var(--muted)]">
                         无需离开本窗口：您继续发送的消息将由人工客服接收，回复会直接出现在当前对话中。
                       </div>
                     </div>
@@ -409,12 +409,12 @@ export default function Simulate() {
                     <div className="flex items-center gap-2">
                       {m.trace_id && (
                         <button
-                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--primary)] hover:underline"
+                          className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--primary)] hover:underline"
                           onClick={() => navigate(`/obs?trace=${encodeURIComponent(m.trace_id ?? '')}&session=${encodeURIComponent(activeId ?? '')}`)}
                         >
                           <TraceIcon size={12} />
                           查看链路
-                          <span className="mono text-[10px] text-[var(--muted)]">{m.trace_id.slice(0, 8)}…</span>
+                          <span className="mono text-[11px] text-[var(--muted)]">{m.trace_id.slice(0, 8)}…</span>
                         </button>
                       )}
                     </div>
@@ -423,7 +423,7 @@ export default function Simulate() {
                 )
               })}
               {processing && (
-                <div className="flex items-center gap-2 self-end text-[12px] text-[var(--primary)]">
+                <div className="flex items-center gap-2 self-end text-[13px] text-[var(--primary)]">
                   正在处理
                   <span className="flex gap-0.5">
                     {[0, 1, 2].map((i) => (
@@ -433,7 +433,7 @@ export default function Simulate() {
                 </div>
               )}
               {!activeId && (
-                <div className="mx-auto py-16 text-center text-[13px] text-[var(--muted)]">
+                <div className="mx-auto py-16 text-center text-[14px] text-[var(--muted)]">
                   从左侧选择一个会话，或
                   <button className="ml-1 cursor-pointer font-medium text-[var(--primary)]" onClick={() => setDialogOpen(true)}>
                     开始新对话
@@ -448,7 +448,7 @@ export default function Simulate() {
             <div className="mx-auto max-w-[720px]">
               <div className="flex items-center rounded-xl border border-[var(--line-strong)] bg-white px-3.5 py-2.5 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
                 <textarea
-                  className="max-h-[140px] min-h-[22px] flex-1 resize-none border-0 bg-transparent text-[13px] leading-relaxed text-[var(--ink)] outline-none"
+                  className="max-h-[140px] min-h-[22px] flex-1 resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--ink)] outline-none"
                   rows={1}
                   placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"
                   value={input}
@@ -462,16 +462,16 @@ export default function Simulate() {
                   }}
                 />
                 <button
-                  className="grid h-8 w-8 flex-none cursor-pointer place-items-center rounded-lg bg-[var(--primary)] text-white disabled:cursor-not-allowed disabled:bg-[#A5B4FC]"
+                  className="grid h-9 w-9 flex-none cursor-pointer place-items-center rounded-lg bg-[var(--primary)] text-white disabled:cursor-not-allowed disabled:bg-[#A5B4FC]"
                   disabled={!activeId || deadSession || !input.trim() || processing}
                   onClick={send}
                 >
                   <SendIcon size={15} />
                 </button>
               </div>
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--muted)]">
+              <div className="mt-2 flex items-center gap-2 text-[12px] text-[var(--muted)]">
                 <span>经由 server SSE 透传 · 消息历史落 session_messages</span>
-                <span className="mono ml-auto text-[10.5px]">GET /api/sessions/{'{id}'}/events</span>
+                <span className="mono ml-auto text-[11px]">GET /api/sessions/{'{id}'}/events</span>
               </div>
             </div>
           </div>
@@ -479,7 +479,7 @@ export default function Simulate() {
 
         {/* 执行详情（可折叠） */}
         <button
-          className="absolute right-0 top-[60px] z-5 grid h-6 w-6 cursor-pointer place-items-center rounded-l-md border border-r-0 border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]"
+          className="absolute right-0 top-[60px] z-5 grid h-7 w-7 cursor-pointer place-items-center rounded-l-md border border-r-0 border-[var(--line)] bg-[var(--surface)] text-[var(--muted)]"
           onClick={() => setRailCollapsed((v) => !v)}
         >
           {railCollapsed ? '❮' : '❯'}
@@ -490,9 +490,9 @@ export default function Simulate() {
           }`}
         >
           <div className="mb-5">
-            <h4 className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-[var(--muted)]">会话状态</h4>
+            <h4 className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold tracking-wider text-[var(--muted)]">会话状态</h4>
             <div
-              className={`flex items-center gap-2 rounded-lg px-3 py-2.5 text-[12px] font-medium ${
+              className={`flex items-center gap-2 rounded-lg px-3 py-2.5 text-[13px] font-medium ${
                 processing ? 'bg-[var(--warning-weak)] text-[var(--warning)]' : 'bg-[var(--success-weak)] text-[var(--success)]'
               }`}
             >
@@ -502,20 +502,20 @@ export default function Simulate() {
           </div>
 
           <div className="mb-5">
-            <h4 className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-[var(--muted)]">最近链路</h4>
-            <div className="rounded-lg border border-dashed border-[var(--primary-line)] bg-[var(--primary-weak)] p-3 text-[11.5px] text-[var(--primary)]">
+            <h4 className="mb-2.5 flex items-center gap-1.5 text-[12px] font-semibold tracking-wider text-[var(--muted)]">最近链路</h4>
+            <div className="rounded-lg border border-dashed border-[var(--primary-line)] bg-[var(--primary-weak)] p-3 text-[12px] text-[var(--primary)]">
               {(() => {
                 const tid = messages.findLast((m) => m.role === 'agent')?.trace_id
                 return tid ? (
                   <>
                     最近 Agent 回复 trace_id
                     <button
-                      className="mono mt-1.5 block break-all text-left text-[11px] underline-offset-2 hover:underline"
+                      className="mono mt-1.5 block break-all text-left text-[12px] underline-offset-2 hover:underline"
                       onClick={() => navigate(`/obs?trace=${encodeURIComponent(tid)}&session=${encodeURIComponent(activeId ?? '')}`)}
                     >
                       {tid}
                     </button>
-                    <span className="mt-1 block text-[11px] opacity-80">
+                    <span className="mt-1 block text-[12px] opacity-80">
                       点击跳转「追踪与观测 · 链路浏览」；process → guideline_matcher → tool_caller → message_generation
                     </span>
                   </>
@@ -751,13 +751,13 @@ function NewConversationDialog(props: {
       <div className="w-[560px] max-h-[82vh] overflow-auto rounded-xl bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="text-[15px] font-semibold">开始新对话</h3>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">选择 Agent 与客户身份，可覆盖 journey 配置的变量（POST /api/customers → POST /api/sessions）</p>
+            <h3 className="text-[16px] font-semibold">开始新对话</h3>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">选择 Agent 与客户身份，可覆盖 journey 配置的变量（POST /api/customers → POST /api/sessions）</p>
           </div>
           <button className="cursor-pointer rounded-md p-1 text-[var(--muted)] hover:bg-[#EDF0F4]" onClick={onClose}>✕</button>
         </div>
 
-        <div className="mt-3 text-[12.5px] font-semibold text-[var(--ink-2)]">1 · 选择 Agent</div>
+        <div className="mt-3 text-[13px] font-semibold text-[var(--ink-2)]">1 · 选择 Agent</div>
         <div className="mt-2 flex flex-col gap-2">
           {agents.map((a) => (
             <div
@@ -769,14 +769,14 @@ function NewConversationDialog(props: {
             >
               <span className={`h-4 w-4 flex-none rounded-full border-[1.5px] ${agentId === a.agent_id ? 'border-[4.5px] border-[var(--primary)]' : 'border-[var(--line-strong)]'}`} />
               <div>
-                <div className="text-[13px] font-semibold">{a.agent_id}</div>
-                <div className="mono text-[10.5px] text-[var(--muted)]">{a.agent_id}</div>
+                <div className="text-[14px] font-semibold">{a.agent_id}</div>
+                <div className="mono text-[11px] text-[var(--muted)]">{a.agent_id}</div>
               </div>
             </div>
           ))}
         </div>
 
-        <div className="mt-4 text-[12.5px] font-semibold text-[var(--ink-2)]">试跑目标（不影响线上）</div>
+        <div className="mt-4 text-[13px] font-semibold text-[var(--ink-2)]">试跑目标（不影响线上）</div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {(
             [
@@ -791,8 +791,8 @@ function NewConversationDialog(props: {
             >
               <span className={`h-3.5 w-3.5 flex-none rounded-full border-[1.5px] ${mode === v ? 'border-[4px] border-[var(--primary)]' : 'border-[var(--line-strong)]'}`} />
               <div>
-                <div className="text-[12.5px] font-medium">{label}</div>
-                <div className="text-[10.5px] text-[var(--muted)]">{hint}</div>
+                <div className="text-[13px] font-medium">{label}</div>
+                <div className="text-[11px] text-[var(--muted)]">{hint}</div>
               </div>
             </div>
           ))}
@@ -801,7 +801,7 @@ function NewConversationDialog(props: {
         {/* 评估就绪横幅：未就绪时说明原因并禁用开始按钮（草稿首跑/变更后评估需数分钟） */}
         {evalInfo.state !== 'ready' && (
           <div
-            className={`mt-3 flex items-start gap-2 rounded-lg border p-2.5 text-[11.5px] leading-relaxed ${
+            className={`mt-3 flex items-start gap-2 rounded-lg border p-2.5 text-[12px] leading-relaxed ${
               evalInfo.state === 'pending' || evalInfo.state === 'checking'
                 ? 'border-[#FDE68A] bg-[var(--warning-weak)] text-[var(--warning)]'
                 : 'border-[#FECACA] bg-[#FEF2F2] text-[var(--danger)]'
@@ -827,9 +827,9 @@ function NewConversationDialog(props: {
           </div>
         )}
 
-        <div className="mt-4 text-[12.5px] font-semibold text-[var(--ink-2)]">2 · 客户身份</div>
+        <div className="mt-4 text-[13px] font-semibold text-[var(--ink-2)]">2 · 客户身份</div>
         <div className="mt-2 flex flex-col gap-2.5">
-          <label className="flex items-center gap-2 text-[12px]">
+          <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" checked={useGuest} onChange={(e) => setUseGuest(e.target.checked)} />
             使用内置 guest 客户快速冒烟
           </label>
@@ -843,13 +843,13 @@ function NewConversationDialog(props: {
         </div>
 
         {/* 3 · 变量覆盖（可选） */}
-        <div className="mt-4 text-[12.5px] font-semibold text-[var(--ink-2)]">3 · 变量覆盖（可选）</div>
-        <p className="mt-0.5 text-[10.5px] text-[var(--muted)]">
+        <div className="mt-4 text-[13px] font-semibold text-[var(--ink-2)]">3 · 变量覆盖（可选）</div>
+        <p className="mt-0.5 text-[11px] text-[var(--muted)]">
           按客户维度覆盖 journey 配置的变量默认值，仅本会话客户生效（key=customer.id 优先级最高）
         </p>
         <div className="mt-2 grid grid-cols-2 items-start gap-2">
           {varLoading ? (
-            <div className="col-span-2 py-3 text-center text-[11.5px] text-[var(--muted)]">加载变量中…</div>
+            <div className="col-span-2 py-3 text-center text-[12px] text-[var(--muted)]">加载变量中…</div>
           ) : varMeta.length ? (
             varMeta.map((v) => (
               <VarOverrideRow
@@ -861,17 +861,17 @@ function NewConversationDialog(props: {
               />
             ))
           ) : (
-            <div className="col-span-2 py-3 text-center text-[11.5px] text-[var(--muted)]">该 Agent 没有配置 Context Variable</div>
+            <div className="col-span-2 py-3 text-center text-[12px] text-[var(--muted)]">该 Agent 没有配置 Context Variable</div>
           )}
         </div>
 
         <div className="mt-4 flex items-center gap-2.5 border-t border-[var(--line)] pt-4">
-          <button className="inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink-2)]" onClick={onClose}>
+          <button className="inline-flex h-9 items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[13px] text-[var(--ink-2)]" onClick={onClose}>
             取消
           </button>
           <div className="flex-1" />
           <button
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-[12.5px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-60"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[var(--primary)] px-4 text-[13px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-60"
             disabled={
               !agentId ||
               busy ||
@@ -909,16 +909,16 @@ function VarOverrideRow(props: {
   }
   // 控件占满行宽（两栏布局下尽量宽）
   const inputCls =
-    'h-[34px] w-full rounded-md border border-[var(--line-strong)] bg-white px-2.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
+    'h-[34px] w-full rounded-md border border-[var(--line-strong)] bg-white px-2.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
   const textareaCls =
-    'w-full resize-y rounded-md border border-[var(--line-strong)] bg-white px-2.5 py-2 text-[12.5px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
+    'w-full resize-y rounded-md border border-[var(--line-strong)] bg-white px-2.5 py-2 text-[13px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
 
   let control: React.ReactNode = null
   if (v.type === 'boolean') {
     control = (
       <div className="flex items-center gap-2">
         <Switch checked={value === true} onChange={(b) => onValue(b)} />
-        <span className="text-[11.5px] text-[var(--muted)]">{value === true ? 'true' : 'false'}</span>
+        <span className="text-[12px] text-[var(--muted)]">{value === true ? 'true' : 'false'}</span>
       </div>
     )
   } else if (allowed) {
@@ -962,14 +962,14 @@ function VarOverrideRow(props: {
           aria-pressed={active}
           aria-label={`覆盖变量 ${v.name}`}
         >
-          {active && <span className="text-[10px] leading-none">✓</span>}
+          {active && <span className="text-[11px] leading-none">✓</span>}
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="mono text-[12px] font-semibold text-[var(--ink)]">{v.name}</span>
-            <span className="rounded bg-[#EDF0F4] px-1.5 py-0.5 text-[9.5px] text-[var(--muted)]">{v.type}</span>
+            <span className="mono text-[13px] font-semibold text-[var(--ink)]">{v.name}</span>
+            <span className="rounded bg-[#EDF0F4] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">{v.type}</span>
           </div>
-          {v.description ? <div className="line-clamp-2 text-[10.5px] text-[var(--muted)]">{v.description}</div> : null}
+          {v.description ? <div className="line-clamp-2 text-[11px] text-[var(--muted)]">{v.description}</div> : null}
         </div>
       </div>
       {active && <div className="mt-2 pl-6">{control}</div>}
@@ -980,9 +980,9 @@ function VarOverrideRow(props: {
 function Field(props: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-[12px] font-medium text-[var(--ink-2)]">{props.label}</span>
+      <span className="text-[13px] font-medium text-[var(--ink-2)]">{props.label}</span>
       <input
-        className={`h-[34px] rounded-md border border-[var(--line-strong)] px-2.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)] ${
+        className={`h-[34px] rounded-md border border-[var(--line-strong)] px-2.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)] ${
           props.mono ? 'mono' : ''
         }`}
         value={props.value}

@@ -45,7 +45,7 @@ export default function TenantMenu() {
   return (
     <div ref={boxRef} className="relative">
       <button
-        className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:cursor-default disabled:hover:bg-[var(--surface)]"
+        className="flex h-9 items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:cursor-default disabled:hover:bg-[var(--surface)]"
         disabled={isDev}
         onClick={() => setOpen((v) => !v)}
         title={isDev ? 'dev 模式无租户概念' : '切换租户'}
@@ -64,14 +64,14 @@ export default function TenantMenu() {
 
       {open && !isDev && (
         <div className="absolute right-0 top-[38px] z-30 w-[240px] rounded-lg border border-[var(--line)] bg-[var(--surface)] py-1.5 shadow-[0_8px_24px_rgba(15,23,42,.12)]">
-          <div className="px-3 pb-1.5 pt-1 text-[10.5px] font-medium tracking-wide text-[var(--muted)]">切换租户</div>
-          {list.length === 0 && <div className="px-3 py-2 text-[12px] text-[var(--muted)]">无可切换租户</div>}
+          <div className="px-3 pb-1.5 pt-1 text-[11px] font-medium tracking-wide text-[var(--muted)]">切换租户</div>
+          {list.length === 0 && <div className="px-3 py-2 text-[13px] text-[var(--muted)]">无可切换租户</div>}
           {list.map((m) => {
             const isCur = m.membership_id === (current?.membership_id ?? currentMid)
             return (
               <button
                 key={m.membership_id}
-                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] hover:bg-[#F1F5F9] ${
+                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-[#F1F5F9] ${
                   isCur ? 'font-medium text-[var(--primary)]' : 'text-[var(--ink-2)]'
                 }`}
                 disabled={switching !== null}
@@ -79,7 +79,7 @@ export default function TenantMenu() {
               >
                 <span className="min-w-0 flex-1 truncate">{m.tenant_name || m.tenant_code || m.tenant_id}</span>
                 {switching === m.membership_id ? (
-                  <span className="text-[11px] text-[var(--muted)]">切换中…</span>
+                  <span className="text-[12px] text-[var(--muted)]">切换中…</span>
                 ) : isCur ? (
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                     <path d="M20 6L9 17l-5-5" />
@@ -88,11 +88,11 @@ export default function TenantMenu() {
               </button>
             )
           })}
-          {err && <div className="px-3 py-1.5 text-[11.5px] text-[var(--danger,#DC2626)]">{err}</div>}
+          {err && <div className="px-3 py-1.5 text-[12px] text-[var(--danger,#DC2626)]">{err}</div>}
           {/* 退出登录：清本地凭证整页回 '/'，AuthBootstrap 重新分流（gateway→跳 IAM hub 重登） */}
           <div className="my-1 border-t border-[var(--line)]" />
           <button
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12.5px] text-[#DC2626] hover:bg-[#FEF2F2]"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[#DC2626] hover:bg-[#FEF2F2]"
             onClick={() => {
               useAuth.getState().clearAuth()
               window.location.href = '/'

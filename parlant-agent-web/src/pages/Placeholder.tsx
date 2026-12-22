@@ -5,8 +5,8 @@ export default function Placeholder({ title, desc, backTo = '/simulate', backLab
   const navigate = useNavigate()
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-[52px] flex-none items-center border-b border-[var(--line)] bg-[var(--surface)] px-6">
-        <div className="text-[13px] text-[var(--muted)]">{title}</div>
+      <div className="flex h-[56px] flex-none items-center border-b border-[var(--line)] bg-[var(--surface)] px-6">
+        <div className="text-[14px] text-[var(--muted)]">{title}</div>
       </div>
       <div className="mx-auto max-w-[820px] flex-1 px-7 pt-16 text-center">
         <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-xl bg-[#F1F5F9] text-[var(--muted)]">
@@ -15,10 +15,10 @@ export default function Placeholder({ title, desc, backTo = '/simulate', backLab
             <path d="M12 8h.01M11 12h1v4h1" />
           </svg>
         </div>
-        <div className="text-[13px] font-medium text-[var(--ink-2)]">{title}</div>
-        <div className="mt-1.5 text-[12px] text-[var(--muted)]">{desc}</div>
+        <div className="text-[14px] font-medium text-[var(--ink-2)]">{title}</div>
+        <div className="mt-1.5 text-[13px] text-[var(--muted)]">{desc}</div>
         <button
-          className="mt-5 inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-4 text-[12.5px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+          className="mt-5 inline-flex h-9 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-4 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]"
           onClick={() => navigate(backTo)}
         >
           {backLabel}

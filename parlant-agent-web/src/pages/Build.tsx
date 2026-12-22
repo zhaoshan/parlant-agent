@@ -40,7 +40,7 @@ function countFor(def: unknown, key: BuildModule): number | null {
 
 export default function Build() {
   const navigate = useNavigate()
-  const { currentAgent } = useApp()
+  const { currentAgent, agentsLoaded } = useApp()
   const { definition, original, module, setModule, load, markSaved, setSelected } = useBuild()
   const [publishOpen, setPublishOpen] = useState(false)
   const [newVersion, setNewVersion] = useState('')  // 留空=server 自动生成（从已发布 patch+1）
@@ -51,6 +51,8 @@ export default function Build() {
   const [publishVersion, setPublishVersion] = useState<string | null>(null)
 
   useEffect(() => {
+    // 刷新后 agents 列表未返回前 currentAgent 暂为 null——等待恢复，勿误跳首页
+    if (!agentsLoaded) return
     if (!currentAgent) {
       navigate('/')
       return
@@ -69,7 +71,7 @@ export default function Build() {
         if (!ok) loadDef(undefined).catch(() => {})
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentAgent?.agent_id])
+  }, [currentAgent?.agent_id, agentsLoaded])
 
   const dirty = useMemo(() => !!definition && !!original && JSON.stringify(definition) !== JSON.stringify(original), [definition, original])
   const version = definition?.agent.version ?? '—'
@@ -145,30 +147,30 @@ export default function Build() {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* ctxbar */}
       <div className="flex h-[56px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-5">
-        <button className="grid h-7 w-7 cursor-pointer place-items-center rounded-md text-[var(--muted)] hover:bg-[#EDF0F4] hover:text-[var(--ink)]" title="返回 Agent 首页" onClick={() => navigate('/')}>
+        <button className="grid h-8 w-8 cursor-pointer place-items-center rounded-md text-[var(--muted)] hover:bg-[#EDF0F4] hover:text-[var(--ink)]" title="返回 Agent 首页" onClick={() => navigate('/')}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         </button>
         <div className="flex items-center gap-2.5">
-          <div className="grid h-7 w-7 place-items-center rounded-lg bg-[var(--primary-weak)] text-[13px] font-semibold text-[var(--primary)]">{agentInitial(currentAgent)}</div>
+          <div className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--primary-weak)] text-[14px] font-semibold text-[var(--primary)]">{agentInitial(currentAgent)}</div>
           <div>
-            <div className="flex items-center gap-2 text-[13px] font-semibold">
+            <div className="flex items-center gap-2 text-[14px] font-semibold">
               {definition?.agent.name ?? currentAgent?.agent_id}
               {dirty && (
-                <span className="inline-flex items-center gap-1 rounded bg-[var(--warning-weak)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--warning)]">
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--warning-weak)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning)]">
                   <span className="h-1 w-1 rounded-full bg-[var(--warning)]" /> 未发布更改
                 </span>
               )}
-              <span className="mono rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-normal text-[var(--ink-2)]">v{version}</span>
+              <span className="mono rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-normal text-[var(--ink-2)]">v{version}</span>
             </div>
-            <div className="mono text-[10.5px] text-[var(--muted)]">{currentAgent?.agent_id} · 构建工作台</div>
+            <div className="mono text-[11px] text-[var(--muted)]">{currentAgent?.agent_id} · 构建工作台</div>
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          <button className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={exportJson}>导出 JSON</button>
-          <button className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/build/versions')}>版本历史</button>
-          <button className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/simulate')}>试跑</button>
-          <button className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:opacity-50" disabled={!dirty || busy} onClick={saveDraft}>保存草稿</button>
-          <button className="inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-[12px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-50" disabled={busy} onClick={openPublish}>发布新版本</button>
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={exportJson}>导出 JSON</button>
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/build/versions')}>版本历史</button>
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/simulate')}>试跑</button>
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:opacity-50" disabled={!dirty || busy} onClick={saveDraft}>保存草稿</button>
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-[13px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-50" disabled={busy} onClick={openPublish}>发布新版本</button>
         </div>
       </div>
 
@@ -177,18 +179,18 @@ export default function Build() {
         <nav className="w-[196px] flex-none overflow-y-auto border-r border-[var(--line)] bg-[var(--surface)] p-2">
           {['Agent 定义', '上下文工程组件'].map((group) => (
             <div key={group}>
-              <div className="px-2.5 pb-1 pt-2.5 text-[10.5px] text-[var(--muted)]">{group}</div>
+              <div className="px-2.5 pb-1 pt-2.5 text-[11px] text-[var(--muted)]">{group}</div>
               {MODULES.filter((m) => m.group === group).map((m) => {
                 const count = countFor(definition, m.key)
                 return (
                   <div
                     key={m.key}
                     title={`${m.label} · ${m.en} — ${m.tip}`}
-                    className={`flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[12.5px] ${module === m.key ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[#F1F5F9]'}`}
+                    className={`flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] ${module === m.key ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[#F1F5F9]'}`}
                     onClick={() => setModule(m.key)}
                   >
                     {m.label}
-                    {count !== null && <span className="mono ml-auto text-[10.5px] text-[var(--muted)]">{count}</span>}
+                    {count !== null && <span className="mono ml-auto text-[11px] text-[var(--muted)]">{count}</span>}
                   </div>
                 )
               })}
@@ -198,11 +200,11 @@ export default function Build() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg)]">
           {/* 组件作用提示 */}
-          <div className="flex flex-none items-start gap-2 border-b border-[var(--line)] bg-[#FBFCFD] px-5 py-2 text-[11.5px] leading-relaxed text-[var(--ink-2)]">
-            <span className="mt-0.5 grid h-4 w-4 flex-none place-items-center rounded-full bg-[var(--primary-weak)] text-[10px] font-bold text-[var(--primary)]">?</span>
+          <div className="flex flex-none items-start gap-2 border-b border-[var(--line)] bg-[#FBFCFD] px-5 py-2 text-[12px] leading-relaxed text-[var(--ink-2)]">
+            <span className="mt-0.5 grid h-4 w-4 flex-none place-items-center rounded-full bg-[var(--primary-weak)] text-[11px] font-bold text-[var(--primary)]">?</span>
             <span>
               <b className="text-[var(--ink)]">{MODULES.find((m) => m.key === module)?.label}</b>{' '}
-              <span className="mono text-[10.5px] text-[var(--muted)]">({MODULES.find((m) => m.key === module)?.en})</span> —{' '}
+              <span className="mono text-[11px] text-[var(--muted)]">({MODULES.find((m) => m.key === module)?.en})</span> —{' '}
               {MODULES.find((m) => m.key === module)?.tip}
             </span>
           </div>
@@ -224,21 +226,21 @@ export default function Build() {
       {publishOpen && (
         <div className="fixed inset-0 z-60 grid place-items-center bg-[rgba(15,23,42,.45)]" onClick={() => setPublishOpen(false)}>
           <div className="w-[540px] rounded-xl bg-[var(--surface)] p-5" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-[15px] font-semibold">发布新版本</h3>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">保存当前草稿为新版本并热加载到 runtime（POST /api/agents/{'{id}'}/publish）</p>
+            <h3 className="text-[16px] font-semibold">发布新版本</h3>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">保存当前草稿为新版本并热加载到 runtime（POST /api/agents/{'{id}'}/publish）</p>
 
             {/* 发布前差异对比 */}
             <div className="mt-3">
               {publishLoading ? (
-                <div className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5 text-[11.5px] text-[var(--muted)]">对比已发布版本中…</div>
+                <div className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5 text-[12px] text-[var(--muted)]">对比已发布版本中…</div>
               ) : publishDiff ? (
                 publishDiff.same ? (
-                  <div className="rounded-lg border border-[var(--warning)]/30 bg-[var(--warning-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--warning)]">
+                  <div className="rounded-lg border border-[var(--warning)]/30 bg-[var(--warning-weak)] p-2.5 text-[13px] leading-relaxed text-[var(--warning)]">
                     ⚠ 当前草稿与已发布版本{publishVersion ? `（v${publishVersion}）` : ''}没有任何差异，确认仍要发布吗？
                   </div>
                 ) : (
                   <div className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2">
-                    <div className="mb-1 px-1 text-[11px] font-semibold text-[var(--ink-2)]">
+                    <div className="mb-1 px-1 text-[12px] font-semibold text-[var(--ink-2)]">
                       与已发布版本{publishVersion ? `（v${publishVersion}）` : '（首次发布）'}的差异 · 共 {publishDiff.total} 处
                     </div>
                     <div className="max-h-[200px] overflow-auto">
@@ -250,18 +252,18 @@ export default function Build() {
             </div>
 
             <div className="mt-4 flex flex-col gap-2">
-              <label className="flex flex-col gap-1.5 text-[12px] font-medium text-[var(--ink-2)]">
+              <label className="flex flex-col gap-1.5 text-[13px] font-medium text-[var(--ink-2)]">
                 版本号 <span className="font-normal text-[var(--muted)]">（留空=自动生成，从已发布版本 patch+1）</span>
                 <input className="mono h-[34px] rounded-md border border-[var(--line-strong)] px-2.5 outline-none focus:border-[var(--primary)]" placeholder="自动" value={newVersion} onChange={(e) => setNewVersion(e.target.value)} />
               </label>
             </div>
-            <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5 text-[11.5px] leading-relaxed text-[var(--ink-2)]">
+            <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5 text-[12px] leading-relaxed text-[var(--ink-2)]">
               发布后：新会话使用新版本；进行中会话保持原行为；版本永远向前，历史版本可在「版本历史」查看与对比。
             </div>
             <div className="mt-4 flex items-center gap-2.5 border-t border-[var(--line)] pt-4">
-              <button className="inline-flex h-8 cursor-pointer items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink-2)]" onClick={() => setPublishOpen(false)}>取消</button>
+              <button className="inline-flex h-9 cursor-pointer items-center rounded-md border border-[var(--line-strong)] px-3.5 text-[13px] text-[var(--ink-2)]" onClick={() => setPublishOpen(false)}>取消</button>
               <div className="flex-1" />
-              <button className="inline-flex h-8 cursor-pointer items-center rounded-md bg-[var(--primary)] px-4 text-[12.5px] font-medium text-white disabled:opacity-60" disabled={busy} onClick={publish}>{busy ? '发布中…' : '确认发布'}</button>
+              <button className="inline-flex h-9 cursor-pointer items-center rounded-md bg-[var(--primary)] px-4 text-[13px] font-medium text-white disabled:opacity-60" disabled={busy} onClick={publish}>{busy ? '发布中…' : '确认发布'}</button>
             </div>
           </div>
         </div>

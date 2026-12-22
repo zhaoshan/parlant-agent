@@ -58,9 +58,9 @@ function TableView<T extends Row>(props: {
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col border-r border-[var(--line)] bg-[var(--surface)]">
         <div className="flex items-center gap-2 border-b border-[var(--line)] px-3 py-2.5">
-          <span className="text-[12.5px] font-semibold">{props.title}</span>
-          <span className="mono text-[11px] text-[var(--muted)]">{props.rows.length}</span>
-          <button className="ml-auto inline-flex h-7 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[11.5px] font-medium text-white" onClick={props.onAdd}>
+          <span className="text-[13px] font-semibold">{props.title}</span>
+          <span className="mono text-[12px] text-[var(--muted)]">{props.rows.length}</span>
+          <button className="ml-auto inline-flex h-8 cursor-pointer items-center rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white" onClick={props.onAdd}>
             ＋ {props.addLabel}
           </button>
         </div>
@@ -69,7 +69,7 @@ function TableView<T extends Row>(props: {
             <thead>
               <tr className="border-b border-[var(--line)] bg-[#FBFCFD]">
                 {props.cols.map((c) => (
-                  <th key={c.key} className="whitespace-nowrap px-3.5 py-2 text-[11.5px] font-medium text-[var(--muted)]">{c.header}</th>
+                  <th key={c.key} className="whitespace-nowrap px-3.5 py-2 text-[12px] font-medium text-[var(--muted)]">{c.header}</th>
                 ))}
                 <th className="w-10" />
               </tr>
@@ -78,29 +78,29 @@ function TableView<T extends Row>(props: {
               {props.rows.map((r) => (
                 <tr key={r.id} className={`cursor-pointer border-b border-[var(--line)] hover:bg-[#FAFBFF] ${r.id === props.selectedId ? 'bg-[var(--primary-weak)]' : ''}`} onClick={() => props.onSelect(r.id)}>
                   {props.cols.map((c) => (
-                    <td key={c.key} className="px-3.5 py-2.5 text-[12.5px] text-[var(--ink-2)]">{c.render(r)}</td>
+                    <td key={c.key} className="px-3.5 py-2.5 text-[13px] text-[var(--ink-2)]">{c.render(r)}</td>
                   ))}
                   <td className="px-2 text-right">
-                    <button className="cursor-pointer text-[12px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={(e) => { e.stopPropagation(); props.onDelete(r.id) }}>✕</button>
+                    <button className="cursor-pointer text-[13px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={(e) => { e.stopPropagation(); props.onDelete(r.id) }}>✕</button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!props.rows.length && <div className="px-6 py-14 text-center text-[12.5px] text-[var(--muted)]">暂无数据</div>}
+          {!props.rows.length && <div className="px-6 py-14 text-center text-[13px] text-[var(--muted)]">暂无数据</div>}
         </div>
       </div>
       <div className="w-[400px] flex-none overflow-y-auto bg-[var(--surface)]">
         {cur ? (
           <div className="p-5">
             <div className="mb-4 flex items-center gap-2">
-              <span className="text-[13px] font-semibold">编辑{props.title}</span>
-              <span className="mono text-[10.5px] text-[var(--muted)]">{cur.id}</span>
+              <span className="text-[14px] font-semibold">编辑{props.title}</span>
+              <span className="mono text-[11px] text-[var(--muted)]">{cur.id}</span>
             </div>
             {props.renderEditor(cur)}
           </div>
         ) : (
-          <div className="px-6 py-20 text-center text-[12.5px] text-[var(--muted)]">选择左侧一行进行编辑</div>
+          <div className="px-6 py-20 text-center text-[13px] text-[var(--muted)]">选择左侧一行进行编辑</div>
         )}
       </div>
     </div>
@@ -136,7 +136,7 @@ export function Variables() {
         { key: 'name', header: '名称', render: (v) => <span className="mono font-medium text-[var(--ink)]">{v.name || '—'}</span> },
         { key: 'type', header: '类型', render: (v) => <span>{v.type}</span> },
         { key: 'default', header: '默认值', render: (v) => <span className="max-w-[180px] truncate">{String(v.default_value ?? '')}</span> },
-        { key: 'tool', header: '工具', render: (v) => (v.tool ? <span className="mono text-[11px] text-[var(--success)]">{v.tool}</span> : <span className="text-[var(--muted)]">—</span>) },
+        { key: 'tool', header: '工具', render: (v) => (v.tool ? <span className="mono text-[12px] text-[var(--success)]">{v.tool}</span> : <span className="text-[var(--muted)]">—</span>) },
         { key: 'desc', header: '描述', render: (v) => <span className="line-clamp-1 max-w-[220px]">{v.description || ''}</span> },
       ]}
       renderEditor={(v) => {
@@ -235,7 +235,7 @@ export function Canned() {
       cols={[
         { key: 'template', header: '模板', render: (c) => <span className="block max-w-[320px] truncate whitespace-nowrap">{c.template || '（空模板）'}</span> },
         { key: 'signals', header: '信号', render: (c) => <span className="text-[var(--muted)]">{(c.signals ?? []).length}</span> },
-        { key: 'id', header: 'ID', render: (c) => <span className="mono text-[11px] text-[var(--muted)]">{c.id}</span> },
+        { key: 'id', header: 'ID', render: (c) => <span className="mono text-[12px] text-[var(--muted)]">{c.id}</span> },
       ]}
       renderEditor={(c) => {
         const set = (patch: Partial<CannedResponseDef>) => setRows((a) => a.map((x) => (x.id === c.id ? { ...x, ...patch } : x)))
@@ -290,16 +290,16 @@ export function Tools() {
         { key: 'name', header: '名称', render: (t) => <span className="mono font-medium text-[var(--ink)]">{t.name}</span> },
         { key: 'source', header: '来源', render: (t) => <span>{t.source === 'builtin' ? <span className="text-[var(--success)]">builtin</span> : <span className="text-[var(--primary)]">remote</span>}</span> },
         { key: 'desc', header: '描述', render: (t) => <span className="line-clamp-1 max-w-[240px]">{t.description}</span> },
-        { key: 'timeout', header: '超时', render: (t) => <span className="mono text-[11px]">{t.timeout_seconds}s</span> },
+        { key: 'timeout', header: '超时', render: (t) => <span className="mono text-[12px]">{t.timeout_seconds}s</span> },
       ]}
       renderEditor={(t) => {
         const set = (patch: Partial<ToolDef>) => setRows((a) => a.map((x) => (x.id === t.id ? { ...x, ...patch } : x)))
         const isBuiltin = t.source === 'builtin'
         // 内置工具：id 即内置工具名（定义引用按 id → resolve_tool 按名命中 BUILTIN_TOOLS）
         const usedByOthers = new Set(rows.filter((r) => r.id !== t.id).map((r) => r.id))
-        const candidates = catalog.filter((b) => !usedByOthers.has(b.name))
         // 当前值不在目录（旧定义 / runtime 不可达）时仍要能显示出来
-        const currentMissing = Boolean(t.name) && !candidates.some((b) => b.name === t.name)
+        const currentMissing = Boolean(t.name) && !catalog.some((b) => b.name === t.name)
+        // 全部内置工具都列出；已被其它行使用的标灰（避免让人以为目录里少了工具）
         const builtinOptions = [
           {
             value: '',
@@ -310,7 +310,10 @@ export function Tools() {
                 : '加载中…',
           },
           ...(currentMissing ? [{ value: t.name, label: t.name }] : []),
-          ...candidates.map((b) => ({ value: b.name, label: b.name })),
+          ...catalog.map((b) => {
+            const used = b.name !== t.name && usedByOthers.has(b.name)
+            return { value: b.name, label: used ? `${b.name}（已添加）` : b.name, disabled: used }
+          }),
         ]
         const pickBuiltin = (name: string) => {
           const info = catalog.find((b) => b.name === name)
@@ -380,7 +383,7 @@ export function Tools() {
             )}
             {isBuiltin && configFields.length > 0 && (
               <div className="flex flex-col gap-3 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
-                <div className="text-[11.5px] font-medium text-[var(--ink-2)]">工具配置</div>
+                <div className="text-[12px] font-medium text-[var(--ink-2)]">工具配置</div>
                 {configFields.map((cf) => (
                   <F key={cf.name} label={cf.label || cf.name} hint={cf.required ? '必填' : undefined} tip={cf.desc}>
                     <TextInput
@@ -395,7 +398,7 @@ export function Tools() {
             )}
             {t.source === 'remote' && (
               <>
-                <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[11px] leading-relaxed text-[var(--primary)]">
+                <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--primary)]">
                   remote 工具 = 通用 HTTP 调用：声明 <span className="mono">method / url / headers</span>，发起请求并自动注入当前会话的 customer_id。<span className="mono">{'{customer_id}'}</span> 占位可做路径参数。
                 </div>
                 <F label="请求方法 Method"><Select value={t.method ?? 'GET'} onChange={(x) => set({ method: x })} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }, { value: 'PUT', label: 'PUT' }, { value: 'DELETE', label: 'DELETE' }]} /></F>
@@ -416,7 +419,7 @@ export function Tools() {
             </F>
             <F label="超时（秒）"><TextInput mono readOnly={isBuiltin} value={String(t.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} /></F>
             <F label="重要结果 Consequential" hint="命中后重新评估指南">
-              <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={isBuiltin ? undefined : (x) => set({ consequential: x })} /><span className="text-[12px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
+              <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={isBuiltin ? undefined : (x) => set({ consequential: x })} /><span className="text-[13px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
             </F>
           </div>
         )
@@ -443,9 +446,9 @@ export function Retrievers() {
       onDelete={(id) => setRows((a) => a.filter((x) => x.id !== id))}
       cols={[
         { key: 'title', header: '名称', render: (r) => <span className="font-medium text-[var(--ink)]">{r.title}</span> },
-        { key: 'type', header: '类型', render: (r) => <span className="mono text-[11px]">{r.type}</span> },
+        { key: 'type', header: '类型', render: (r) => <span className="mono text-[12px]">{r.type}</span> },
         { key: 'endpoint', header: 'Endpoint', render: (r) => <span className="line-clamp-1 max-w-[200px] text-[var(--muted)]">{r.endpoint || '—'}</span> },
-        { key: 'topk', header: 'Top-K', render: (r) => <span className="mono text-[11px]">{r.top_k ?? '—'}</span> },
+        { key: 'topk', header: 'Top-K', render: (r) => <span className="mono text-[12px]">{r.top_k ?? '—'}</span> },
         { key: 'status', header: '状态', render: (r) => <span className={r.status === 'inactive' ? 'text-[var(--muted)]' : 'text-[var(--success)]'}>{r.status ?? 'active'}{r.global === false ? ' · 按引用' : ''}</span> },
       ]}
       renderEditor={(r) => {
@@ -456,7 +459,7 @@ export function Retrievers() {
             <F label="名称"><TextInput value={r.title} onChange={(x) => set({ title: x })} /></F>
             <F label="类型" hint="RAGFlow HTTP 检索"><TextInput mono value={r.type ?? ''} onChange={(x) => set({ type: x })} /></F>
             <F label="描述"><TextInput rows={2} value={r.description ?? ''} onChange={(x) => set({ description: x })} /></F>
-            <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[11px] leading-relaxed text-[var(--primary)]">
+            <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--primary)]">
               ragflow_http = RAGFlow 知识库检索（POST <span className="mono">{'{endpoint}'}/retrieval</span>，question=客户本轮消息）：
               检索结果以 tool event 注入回复生成的 STAGED EVENTS。需配置 Endpoint + API Key + 数据集 ID。
             </div>
@@ -473,7 +476,7 @@ export function Retrievers() {
               <ChipsInput value={r.document_ids ?? []} onChange={(x) => set({ document_ids: x })} placeholder="留空 = 整个数据集" />
             </F>
             {!configured && (
-              <div className="text-[11px] text-[var(--warning)]">未配置完整（缺 Endpoint 或数据集 IDs）→ 加载时跳过、不生效</div>
+              <div className="text-[12px] text-[var(--warning)]">未配置完整（缺 Endpoint 或数据集 IDs）→ 加载时跳过、不生效</div>
             )}
             <F label="检索参数">
               <div className="grid grid-cols-2 gap-2">
@@ -487,7 +490,7 @@ export function Retrievers() {
             <F label="全局检索 Global" hint="开启 = Agent 级（每轮客户消息自动检索，与准备迭代并行）；关闭 = 仅按引用挂载（后续支持）">
               <div className="flex items-center gap-2">
                 <Switch checked={r.global !== false} onChange={(x) => set({ global: x })} />
-                <span className="text-[12px] text-[var(--ink-2)]">{r.global !== false ? '全局（每轮自动）' : '仅按引用'}</span>
+                <span className="text-[13px] text-[var(--ink-2)]">{r.global !== false ? '全局（每轮自动）' : '仅按引用'}</span>
               </div>
             </F>
             <F label="状态">
