@@ -30,7 +30,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(nam
 
 from app.authz import get_auth_provider
 from app.authz.middleware import AuthzMiddleware
-from app.boundary import LangfuseClient, RuntimeClient
+from app.boundary import LangfuseClient, MinioClient, RuntimeClient
 from app.config import get_settings
 from app.databases import MongoConnection, MySqlConnection
 from app.middleware.widget_cors import WidgetCorsMiddleware
@@ -38,6 +38,7 @@ from app.repository import (
     AgentDefinitionRepository,
     JourneyLayoutRepository,
     SessionMessageRepository,
+    SkillRepository,
     UserSessionRepository,
 )
 from app.routers import (
@@ -48,15 +49,17 @@ from app.routers import (
     health_router,
     internal_agents_router,
     internal_sessions_router,
+    internal_skills_router,
     me_router,
     sessions_router,
     settings_router,
+    skills_router,
     tools_router,
     traces_router,
 )
 from app.repository.widget_deployment_repository import WidgetDeploymentRepository
 from app.routers.widget import widget_admin_router, widget_public_router
-from app.services import AgentDefinitionService, SessionService
+from app.services import AgentDefinitionService, SessionService, SkillService
 
 
 @asynccontextmanager
@@ -78,6 +81,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await layout_repo.ensure_indexes()
     widget_repo = WidgetDeploymentRepository(mongo)
     await widget_repo.ensure_indexes()
+    skill_repo = SkillRepository(mysql)
+    await skill_repo.ensure_schema()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -94,6 +99,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     session_service = SessionService(
         runtime_client, session_repo, message_repo=message_repo, agent_repo=agent_repo
     )
+    # 技能市场：技能文件存 MinIO（沿用 data-platform 的 boto3 path-style 对接），
+    # 元数据存 MySQL skills；启动时幂等建 bucket，MinIO 不可达仅告警不阻断启动。
+    minio_client = MinioClient(
+        settings.minio_endpoint,
+        settings.minio_access_key,
+        settings.minio_secret_key,
+        settings.minio_secure,
+    )
+    skill_service = SkillService(skill_repo, minio_client, settings.minio_skills_bucket)
+    try:
+        await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_skills_bucket)
+    except Exception as exc:  # noqa: BLE001 - MinIO 未开放时启动不失败，技能文件操作再报 503
+        print(
+            f"[skills] MinIO bucket 初始化失败（{settings.minio_endpoint}，{type(exc).__name__}: {exc}）"
+            "——技能文件读写将不可用，元数据查询不受影响"
+        )
 
     app.state.mongo = mongo
     app.state.mysql = mysql
@@ -106,6 +127,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
+    app.state.skill_repository = skill_repo
+    app.state.skill_service = skill_service
     yield
     await mongo.close()
     await mysql.close()
@@ -146,8 +169,10 @@ def create_app() -> FastAPI:
     app.include_router(traces_router)
     app.include_router(settings_router)
     app.include_router(tools_router)
+    app.include_router(skills_router)
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
+    app.include_router(internal_skills_router)
     # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）
     app.include_router(widget_public_router)
     app.include_router(widget_admin_router)

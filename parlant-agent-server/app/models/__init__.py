@@ -5,6 +5,7 @@
 """
 
 from app.models.chat_session import Base, SessionMessage, UserSession
+from app.models.skill import Skill
 from app.models.http_schemas import (
     AgentSummary,
     CustomerCreateBody,
@@ -24,4 +25,5 @@ __all__ = [
     "Base",
     "UserSession",
     "SessionMessage",
+    "Skill",
 ]

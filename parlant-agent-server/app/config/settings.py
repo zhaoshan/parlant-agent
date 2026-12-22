@@ -5,8 +5,14 @@ DB 连接串（MONGO_URI / MYSQL_URI）不硬编码在代码里，必须从 .env
 """
 
 from functools import lru_cache
+from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 把项目 .env 也装载进 os.environ（供技能执行子进程按 required_env_vars 注入，如
+# EASTMONEY_APIKEY；pydantic Settings 只读不写回 os.environ）。override=False：真实环境变量优先。
+load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 
 class Settings(BaseSettings):
@@ -60,6 +66,15 @@ class Settings(BaseSettings):
     iam_hub_base: str = ""                   # IAM 统一登录 hub（unify-iam-web）基址；gateway 模式 web 无 token 时跳它登录，回跳带 ?access_token；dev 不用
     internal_token: str = ""                 # runtime↔server 服务间信任（doc09 §4.4，未配置则不校验）
     token_transport: str = "query"           # SSE 令牌传输（doc09 §4.5）：query=短时 ?access_token（dev，EventSource 兼容）；cookie 预留（生产 HttpOnly）
+
+    # MinIO 对象存储（技能市场：技能文件内容存对象存储；沿用 data-platform-service 的 boto3
+    # path-style 对接，已验证）。Endpoint 指向 S3 API 端口（不是 Console 端口），如
+    # http://localhost:9000 或 https://oss-api.example.com；未配置/不可达时仅技能文件操作降级。
+    minio_endpoint: str = "http://localhost:9000"
+    minio_access_key: str = "rag_flow"
+    minio_secret_key: str = "infini_rag_flow"
+    minio_secure: bool = False
+    minio_skills_bucket: str = "parlant-skills"
 
 
 @lru_cache

@@ -1,0 +1,570 @@
+"""技能市场服务（SkillService）：技能包解析/校验 + zip 导入 + 手动创建 + MinIO 文件存取。
+
+技能包 = Agent Skills 格式（SKILL.md + 可选 scripts/ references/ assets/ _meta.json）：
+- SKILL.md：YAML frontmatter（name/description/...）+ Markdown 正文
+- _meta.json：可选（东方财富包：ownerId/slug/version/publishedAt）
+- zip 导入容忍「根目录 SKILL.md」与「单一顶层目录包裹 SKILL.md」两种打包方式
+
+存储：
+- 元数据 → MySQL `skills`（SkillRepository）
+- 文件内容 → MinIO bucket（settings.minio_skills_bucket，默认 parlant-skills）
+  key = `{skill_id}/{version}/{path}`（每个技能一个目录，版本分子目录；同版本重导清前缀重写）
+- 同名技能重导：默认 409；overwrite=True 覆盖（version 变化保留旧版本目录）
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import sys
+import tempfile
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from app.boundary.minio_client import MinioClient
+from app.models.skill import SOURCE_MANUAL, SOURCE_PRESET, SOURCE_ZIP
+from app.repository.skill_repository import SkillRepository
+
+# zip 安全上限
+MAX_ZIP_BYTES = 10 * 1024 * 1024  # 上传 zip 原始大小
+MAX_EXTRACTED_BYTES = 20 * 1024 * 1024  # 解压后总大小（防 zip bomb）
+MAX_FILES = 200
+
+# 技能执行（invoke_skill）：子进程超时 + 输出截断（放进 LLM 上下文的 stdout 上限）
+INVOKE_TIMEOUT_SECONDS = 30.0
+MAX_OUTPUT_CHARS = 8000
+
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.S)
+
+_EXTRA_CONTENT_TYPES = {
+    ".md": "text/markdown",
+    ".py": "text/x-python",
+    ".json": "application/json",
+    ".txt": "text/plain",
+    ".sh": "text/x-sh",
+    ".yaml": "application/x-yaml",
+    ".yml": "application/x-yaml",
+    ".js": "text/javascript",
+    ".ts": "text/typescript",
+    ".csv": "text/csv",
+    ".toml": "application/toml",
+}
+
+
+class SkillError(Exception):
+    """技能市场业务错误（router 转 HTTPException）。"""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(detail)
+
+
+
+def _content_type(path: str) -> str:
+    ext = ("." + path.rsplit(".", 1)[-1].lower()) if "." in path else ""
+    if ext in _EXTRA_CONTENT_TYPES:
+        return _EXTRA_CONTENT_TYPES[ext]
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or "application/octet-stream"
+
+
+def parse_skill_md(text: str) -> tuple[dict[str, Any], str]:
+    """解析 SKILL.md：返回 (frontmatter dict, markdown 正文)。无 frontmatter 返回 ({}, 全文)。"""
+    text = (text or "").lstrip("﻿")
+    m = _FRONTMATTER_RE.match(text)
+    if not m:
+        return {}, text
+    import yaml
+
+    try:
+        fm = yaml.safe_load(m.group(1))
+    except Exception as exc:  # noqa: BLE001 - yaml.YAMLError
+        raise SkillError(422, f"SKILL.md frontmatter 不是合法 YAML：{exc}") from exc
+    if fm is None:
+        fm = {}
+    if not isinstance(fm, dict):
+        raise SkillError(422, "SKILL.md frontmatter 必须是 YAML 映射")
+    return fm, text[m.end():]
+
+
+def render_skill_md(name: str, description: str, instructions: str = "") -> str:
+    """手动创建技能时按其字段生成 SKILL.md（frontmatter + 正文）。"""
+    import yaml
+
+    fm = yaml.safe_dump(
+        {"name": name, "description": description},
+        allow_unicode=True,
+        sort_keys=False,
+    )
+    body = (instructions or "").strip()
+    return f"---\n{fm}---\n\n{body}\n" if body else f"---\n{fm}---\n"
+
+
+def extract_skill_zip(data: bytes) -> dict[str, bytes]:
+    """解压技能 zip → {相对路径: bytes}（去掉单一顶层包裹目录；校验路径/大小安全）。"""
+    if not data:
+        raise SkillError(400, "zip 文件为空")
+    if len(data) > MAX_ZIP_BYTES:
+        raise SkillError(413, f"zip 过大（上限 {MAX_ZIP_BYTES // (1024 * 1024)}MB）")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise SkillError(422, "不是合法的 zip 文件") from exc
+
+    files: dict[str, bytes] = {}
+    total = 0
+    with zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        if len(infos) > MAX_FILES:
+            raise SkillError(413, f"zip 内文件数过多（上限 {MAX_FILES}）")
+        for info in infos:
+            path = info.filename.replace("\\", "/")
+            while path.startswith("./"):
+                path = path[2:]
+            # 跳过打包工具产生的元数据
+            if path.startswith("__MACOSX/") or path.split("/")[-1] in (".DS_Store", "Thumbs.db"):
+                continue
+            parts = path.split("/")
+            if not path or path.startswith("/") or any(p == ".." for p in parts):
+                raise SkillError(422, f"zip 内含非法路径：{info.filename}")
+            if info.file_size > MAX_EXTRACTED_BYTES:
+                raise SkillError(413, f"zip 内单文件过大：{info.filename}")
+            content = zf.read(info)
+            total += len(content)
+            if total > MAX_EXTRACTED_BYTES:
+                raise SkillError(413, f"zip 解压后总大小超限（上限 {MAX_EXTRACTED_BYTES // (1024 * 1024)}MB）")
+            files[path] = content
+
+    # 找 SKILL.md（不区分大小写），优先最浅的
+    candidates = [p for p in files if p.split("/")[-1].lower() == "skill.md"]
+    if not candidates:
+        raise SkillError(422, "zip 中未找到 SKILL.md（需位于 zip 根目录或单一顶层目录内）")
+    md_path = min(candidates, key=lambda p: p.count("/"))
+    prefix = md_path.rsplit("/", 1)[0] + "/" if "/" in md_path else ""
+    if prefix:
+        # 单一顶层包裹目录：剥掉该前缀（只保留其内文件）
+        files = {p[len(prefix):]: b for p, b in files.items() if p.startswith(prefix)}
+    return files
+
+
+def _normalize_skill_md_key(files: dict[str, bytes]) -> str:
+    """返回 files 里 SKILL.md 的 key（尽量用规范大小写 'SKILL.md'）。"""
+    for key in files:
+        if key.lower() == "skill.md":
+            return key
+    return "SKILL.md"
+
+
+def _compact_and_truncate(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> tuple[str, bool]:
+    """压缩 JSON（去缩进/空白省 token）并截断到 max_chars；返回 (text, truncated)。"""
+    s = (text or "").strip()
+    try:
+        s = json.dumps(json.loads(s), ensure_ascii=False, separators=(",", ":"))
+    except Exception:  # noqa: BLE001 - 非 JSON 输出原样处理
+        pass
+    if len(s) > max_chars:
+        return s[:max_chars] + "…(truncated)", True
+    return s, False
+
+
+class SkillService:
+    def __init__(self, repo: SkillRepository, storage: MinioClient, bucket: str) -> None:
+        self._repo = repo
+        self._storage = storage
+        self._bucket = bucket
+
+    # ------------------------------------------------------------ MinIO helpers（boto3 同步 → to_thread）
+    @staticmethod
+    def _new_id() -> str:
+        return f"skl_{uuid.uuid4().hex[:12]}"
+
+    @staticmethod
+    def _prefix(skill_id: str, version: str) -> str:
+        return f"{skill_id}/{version}"
+
+    @staticmethod
+    def _key(row: dict[str, Any], path: str) -> str:
+        prefix = row.get("storage_prefix") or f"{row['id']}/{row.get('version', '1.0.0')}"
+        return f"{prefix}/{path.lstrip('/')}"
+
+    async def _put(self, key: str, data: bytes, content_type: str) -> None:
+        try:
+            await asyncio.to_thread(self._storage.put_bytes, self._bucket, key, data, content_type)
+        except Exception as exc:  # noqa: BLE001
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+
+    async def _get(self, key: str) -> bytes:
+        try:
+            return await asyncio.to_thread(self._storage.get_bytes, self._bucket, key)
+        except Exception as exc:  # noqa: BLE001
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+
+    async def _delete_prefix(self, prefix: str) -> None:
+        try:
+            await asyncio.to_thread(self._storage.delete_prefix, self._bucket, prefix)
+        except Exception as exc:  # noqa: BLE001
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+
+    async def _write_files(self, prefix: str, files: dict[str, bytes]) -> list[dict[str, Any]]:
+        """把文件写入 MinIO 并返回清单；先清理同前缀旧对象（同版本重导时删除已不存在的文件）。"""
+        await self._delete_prefix(prefix + "/")
+        manifest: list[dict[str, Any]] = []
+        for path, content in files.items():
+            ctype = _content_type(path)
+            await self._put(f"{prefix}/{path}", content, ctype)
+            manifest.append(
+                {
+                    "path": path,
+                    "size": len(content),
+                    "content_type": ctype,
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            )
+        manifest.sort(key=lambda f: (f["path"] != "SKILL.md", f["path"]))
+        return manifest
+
+    # ------------------------------------------------------------ 读
+    async def list(
+        self,
+        *,
+        q: str | None = None,
+        category: str | None = None,
+        source: str | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        rows = await self._repo.list(
+            q=q, category=category, source=source, status=status, limit=limit, offset=offset
+        )
+        return {"skills": rows, "count": len(rows)}
+
+    async def get(self, skill_id: str) -> dict[str, Any]:
+        """技能详情：元数据 + SKILL.md 全文（MinIO 不可用时 skill_md=null + file_error）。"""
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        row["skill_md"] = None
+        md_path = next(
+            (f["path"] for f in row["files"] if f["path"].split("/")[-1].lower() == "skill.md"),
+            "SKILL.md",
+        )
+        try:
+            raw = await self._get(self._key(row, md_path))
+            row["skill_md"] = raw.decode("utf-8", errors="replace")
+        except SkillError as exc:
+            row["file_error"] = exc.detail
+        except Exception as exc:  # noqa: BLE001
+            row["file_error"] = f"{type(exc).__name__}: {exc}"
+        return row
+
+    async def get_file(self, skill_id: str, path: str) -> dict[str, Any]:
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        entry = next((f for f in row["files"] if f["path"] == path), None)
+        if not entry:
+            raise SkillError(404, f"文件不存在：{path}")
+        raw = await self._get(self._key(row, path))
+        return {
+            "path": path,
+            "content": raw.decode("utf-8", errors="replace"),
+            "content_type": entry.get("content_type", ""),
+            "size": len(raw),
+        }
+
+    async def build_zip(self, skill_id: str) -> tuple[str, bytes]:
+        """把技能全部文件打包成 zip（下载用）；解压即得技能目录（SKILL.md 位于根）。"""
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for entry in row["files"]:
+                raw = await self._get(self._key(row, entry["path"]))
+                zf.writestr(entry["path"], raw)
+        filename = f"{row['name']}-{row['version']}.zip"
+        return filename, buf.getvalue()
+
+    # ------------------------------------------------------------ 写：手动创建
+    async def create_manual(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        instructions: str = "",
+        category: str = "",
+        tags: list[str] | None = None,
+        version: str = "1.0.0",
+        operator: str | None = None,
+    ) -> dict[str, Any]:
+        name = (name or "").strip()
+        if not _NAME_RE.match(name):
+            raise SkillError(422, "技能名称非法（字母/数字开头，字母数字 . _ - 共 1-64 字符）")
+        if await self._repo.get_by_name(name):
+            raise SkillError(409, f"技能「{name}」已存在")
+        version = (version or "1.0.0").strip() or "1.0.0"
+
+        skill_md = render_skill_md(name, description, instructions)
+        files = {"SKILL.md": skill_md.encode("utf-8")}
+        skill_id = self._new_id()
+        prefix = self._prefix(skill_id, version)
+        manifest = await self._write_files(prefix, files)
+
+        row = await self._repo.create(
+            {
+                "id": skill_id,
+                "name": name,
+                "description": description,
+                "version": version,
+                "category": category,
+                "tags": tags or [],
+                "source": SOURCE_MANUAL,
+                "required_env_vars": [],
+                "frontmatter": {"name": name, "description": description},
+                "files": manifest,
+                "file_count": len(manifest),
+                "total_size": sum(f["size"] for f in manifest),
+                "storage_prefix": prefix,
+                "status": "active",
+                "created_by": operator,
+                "updated_by": operator,
+            }
+        )
+        return row
+
+    # ------------------------------------------------------------ 写：zip 导入
+    async def import_zip(
+        self,
+        data: bytes,
+        *,
+        category: str = "",
+        tags: list[str] | None = None,
+        overwrite: bool = False,
+        source: str = SOURCE_ZIP,
+        preset: bool | None = None,
+        operator: str | None = None,
+    ) -> dict[str, Any]:
+        files = extract_skill_zip(data)
+        md_key = _normalize_skill_md_key(files)
+        md_text = files[md_key].decode("utf-8", errors="replace")
+        fm, _body = parse_skill_md(md_text)
+
+        name = str(fm.get("name") or "").strip()
+        if not name:
+            raise SkillError(422, "SKILL.md frontmatter 缺少 name")
+        if not _NAME_RE.match(name):
+            raise SkillError(422, f"技能名称非法（{name!r}）：需字母/数字开头，字母数字 . _ - 共 1-64 字符")
+        description = str(fm.get("description") or "")
+
+        meta: dict[str, Any] = {}
+        if "_meta.json" in files:
+            try:
+                parsed = json.loads(files["_meta.json"].decode("utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:  # noqa: BLE001 - _meta.json 坏了不致命
+                meta = {}
+        fm_meta = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+        version = str(meta.get("version") or fm_meta.get("version") or "1.0.0").strip() or "1.0.0"
+
+        required_env_vars: list[str] = []
+        if isinstance(fm.get("required_env_vars"), list):
+            required_env_vars = [str(v) for v in fm["required_env_vars"]]
+        elif isinstance(fm.get("required_env_vars"), str):
+            required_env_vars = [fm["required_env_vars"]]
+
+        existing = await self._repo.get_by_name(name)
+        if existing and existing.get("is_preset") and source != SOURCE_PRESET:
+            raise SkillError(403, f"技能「{name}」为预置技能，不允许通过导入覆盖")
+        if existing and not overwrite:
+            raise SkillError(409, f"技能「{name}」已存在（如需覆盖请传 overwrite=true）")
+
+        skill_id = existing["id"] if existing else self._new_id()
+        prefix = self._prefix(skill_id, version)
+        manifest = await self._write_files(prefix, files)
+
+        payload = {
+            "description": description,
+            "version": version,
+            "category": category or str(fm.get("category") or ""),
+            "tags": tags or [],
+            "source": source,
+            "is_preset": bool(preset) if preset is not None else (source == "preset"),
+            "owner": meta.get("ownerId"),
+            "slug": meta.get("slug"),
+            "required_env_vars": required_env_vars,
+            "frontmatter": fm,
+            "files": manifest,
+            "file_count": len(manifest),
+            "total_size": sum(f["size"] for f in manifest),
+            "storage_prefix": prefix,
+            "status": "active",
+            "updated_by": operator,
+        }
+        if existing:
+            updated = await self._repo.replace(skill_id, payload)
+            if not updated:
+                raise SkillError(404, f"技能不存在：{skill_id}")
+            return updated
+        return await self._repo.create(
+            {**payload, "id": skill_id, "name": name, "created_by": operator}
+        )
+
+    # ------------------------------------------------------------ 写：更新 / 删除
+    async def update(
+        self,
+        skill_id: str,
+        *,
+        description: str | None = None,
+        category: str | None = None,
+        tags: list[str] | None = None,
+        status: str | None = None,
+        operator: str | None = None,
+    ) -> dict[str, Any]:
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        if row.get("is_preset"):
+            raise SkillError(403, "预置技能不允许修改")
+        if status is not None and status not in ("active", "disabled"):
+            raise SkillError(422, "status 只能是 active / disabled")
+        data: dict[str, Any] = {}
+        if description is not None:
+            data["description"] = description
+        if category is not None:
+            data["category"] = category
+        if tags is not None:
+            data["tags"] = tags
+        if status is not None:
+            data["status"] = status
+        if operator is not None:
+            data["updated_by"] = operator
+        updated = await self._repo.update(skill_id, data)
+        if not updated:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        return updated
+
+    # ------------------------------------------------------------ 执行（invoke_skill 内置工具经 server 内部端点调用）
+    async def invoke(self, skill: str, input: str) -> dict[str, Any]:
+        """执行技能：按 name（或 id）找 active 技能 → scripts/*.py 入口 → 子进程 python <script> <input>。
+
+        - 入口约定：scripts/ 下唯一 .py（多脚本时优先 query.py/main.py/run.py）
+        - input 作为唯一位置参数 argv[1]（东财 3 个技能均符合：query.py/search.py/stock_screen.py）
+        - 环境变量：按 SKILL.md frontmatter `required_env_vars` 从 server 进程 os.environ（含 .env）注入
+        - 返回 {status: ok|failed, skill, exit_code, output|error, truncated}；失败不抛错（LLM 可见）
+        """
+        skill_name = (skill or "").strip()
+        if not skill_name:
+            raise SkillError(422, "skill 参数不能为空")
+        row = await self._repo.get_by_name(skill_name) or await self._repo.get(skill_name)
+        if not row:
+            names = [s["name"] for s in await self._repo.list(limit=100)]
+            raise SkillError(404, f"技能不存在：{skill_name}（可用：{', '.join(names) or '无'}）")
+        if row.get("status") != "active":
+            raise SkillError(409, f"技能已停用：{row['name']}")
+
+        files = row.get("files") or []
+        scripts = sorted(
+            f["path"] for f in files
+            if f["path"].startswith("scripts/") and f["path"].endswith(".py")
+        )
+        if not scripts:
+            raise SkillError(422, f"技能 {row['name']} 不含可执行脚本（scripts/*.py）")
+        entry = scripts[0]
+        if len(scripts) > 1:
+            for pref in ("scripts/query.py", "scripts/main.py", "scripts/run.py"):
+                if pref in scripts:
+                    entry = pref
+                    break
+            else:
+                raise SkillError(422, f"技能 {row['name']} 有多个脚本，无法确定入口：{scripts}")
+
+        required = [str(v) for v in (row.get("required_env_vars") or [])]
+        missing = [v for v in required if not os.environ.get(v)]
+        if missing:
+            raise SkillError(422, f"技能 {row['name']} 缺少环境变量：{', '.join(missing)}（请配置到 server .env）")
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONIOENCODING": "utf-8",
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+        }
+        for v in required:
+            env[v] = os.environ[v]
+
+        with tempfile.TemporaryDirectory(prefix="skill_") as tmp:
+            root = Path(tmp).resolve()
+            for f in files:
+                data = await self._get(self._key(row, f["path"]))
+                target = (root / f["path"]).resolve()
+                if target != root and root not in target.parents:
+                    continue  # 防路径穿越
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    str(root / entry),
+                    input or "",
+                    cwd=str(root),
+                    env=env,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "failed", "skill": row["name"], "error": f"启动技能失败：{type(exc).__name__}: {exc}"}
+            try:
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=INVOKE_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+                return {
+                    "status": "failed",
+                    "skill": row["name"],
+                    "error": f"技能执行超时（{INVOKE_TIMEOUT_SECONDS:.0f}s）",
+                }
+
+        stdout = out_b.decode("utf-8", errors="replace").strip()
+        stderr = err_b.decode("utf-8", errors="replace").strip()
+        rc = proc.returncode
+        if rc != 0:
+            return {
+                "status": "failed",
+                "skill": row["name"],
+                "exit_code": rc,
+                "error": (stdout or stderr or f"退出码 {rc}")[:2000],
+            }
+        output, truncated = _compact_and_truncate(stdout)
+        return {
+            "status": "ok",
+            "skill": row["name"],
+            "exit_code": 0,
+            "output": output,
+            "truncated": truncated,
+        }
+
+    async def delete(self, skill_id: str) -> dict[str, Any]:
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        if row.get("is_preset"):
+            raise SkillError(403, "预置技能不允许删除")
+        try:
+            await self._delete_prefix(f"{skill_id}/")
+        except SkillError as exc:
+            # 对象存储暂时不可用不阻止删元数据（MinIO 恢复后可清孤儿对象）
+            print(f"[skill-service] 删除 MinIO 对象失败（继续删元数据）{skill_id}: {exc.detail}")
+        await self._repo.delete(skill_id)
+        return {"deleted": True, "skill_id": skill_id}

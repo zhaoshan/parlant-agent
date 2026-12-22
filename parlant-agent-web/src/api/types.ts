@@ -153,6 +153,9 @@ export interface WidgetDeployment {
   updated_at: string
   /** server 组装的嵌入代码（管理台复制用） */
   embed_code?: string
+  /** 实例统计（按 user_sessions.deployment_id 聚合）：会话数 / 最近活跃 */
+  session_count?: number
+  last_session_at?: string | null
 }
 
 /** langfuse ObservationV2（server /api/traces/{id} 透传的扁平数组项） */
@@ -200,4 +203,42 @@ export interface SettingsInfo {
   } | null
   runtime_unreachable: boolean
   langfuse: { configured: boolean; base_url: string }
+}
+
+// ---------- 技能市场 ----------
+export interface SkillFileEntry {
+  path: string
+  size: number
+  content_type: string
+  sha256?: string
+}
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  version: string
+  category: string
+  tags: string[]
+  /** preset=平台预置 / manual=手动创建 / zip=zip 导入 */
+  source: 'preset' | 'manual' | 'zip' | string
+  /** 是否系统预置（预置技能不允许界面修改/删除，后端也拦截） */
+  is_preset?: boolean
+  owner?: string | null
+  slug?: string | null
+  /** SKILL.md frontmatter 要求的运行环境变量 */
+  required_env_vars?: string[]
+  frontmatter?: Record<string, unknown> | null
+  files: SkillFileEntry[]
+  file_count: number
+  total_size: number
+  storage_prefix?: string
+  status: string
+  created_by?: string | null
+  updated_by?: string | null
+  created_at: string
+  updated_at: string
+  /** 详情接口才有：SKILL.md 全文（MinIO 读取；不可用时 null + file_error） */
+  skill_md?: string | null
+  file_error?: string | null
 }

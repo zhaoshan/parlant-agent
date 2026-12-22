@@ -1,7 +1,7 @@
 /** API 客户端：所有请求走 parlant-agent-server（BFF，开发期经 vite 代理 /api → 8081）。 */
 
 import type { BuiltinToolInfo } from './agentDefinition'
-import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, TraceObservation, WidgetDeployment } from './types'
+import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, Skill, TraceObservation, WidgetDeployment } from './types'
 import { getRefreshToken, useAuth } from '../store/auth'
 import type { AuthUser } from '../store/auth'
 
@@ -316,4 +316,73 @@ export const tracesApi = {
   /** 拉取一个 trace 的全部 observation（扁平数组，前端组树） */
   get: (traceId: string) =>
     request<{ trace_id: string; observations: TraceObservation[] }>(`/api/traces/${encodeURIComponent(traceId)}`),
+}
+
+// ---------- 技能市场（技能包：SKILL.md + scripts；文件存 MinIO、元数据 MySQL） ----------
+export interface SkillCreateBody {
+  name: string
+  description?: string
+  instructions?: string
+  category?: string
+  tags?: string[]
+  version?: string
+}
+
+export interface SkillUpdateBody {
+  description?: string
+  category?: string
+  tags?: string[]
+  status?: string
+}
+
+export const skillsApi = {
+  list: (params: { q?: string; category?: string; source?: string; status?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (params.q) q.set('q', params.q)
+    if (params.category) q.set('category', params.category)
+    if (params.source) q.set('source', params.source)
+    if (params.status) q.set('status', params.status)
+    const qs = q.toString()
+    return request<{ skills: Skill[]; count: number }>(`/api/skills${qs ? `?${qs}` : ''}`)
+  },
+  detail: (id: string) => request<Skill>(`/api/skills/${encodeURIComponent(id)}`),
+  create: (body: SkillCreateBody) =>
+    request<Skill>('/api/skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  importZip: (file: File, opts: { category?: string; tags?: string; overwrite?: boolean } = {}) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    if (opts.category) fd.append('category', opts.category)
+    if (opts.tags) fd.append('tags', opts.tags)
+    fd.append('overwrite', opts.overwrite ? 'true' : 'false')
+    return request<Skill>('/api/skills/import', { method: 'POST', body: fd })
+  },
+  update: (id: string, body: SkillUpdateBody) =>
+    request<Skill>(`/api/skills/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  remove: (id: string) => request<{ deleted: boolean; skill_id: string }>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  file: (id: string, path: string) =>
+    request<{ path: string; content: string; content_type: string; size: number }>(
+      `/api/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  download: async (id: string, filename: string) => {
+    const token = getToken()
+    const resp = await fetch(`/api/skills/${encodeURIComponent(id)}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (!resp.ok) throw new Error(`下载失败：${resp.status} ${resp.statusText}`)
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  },
 }

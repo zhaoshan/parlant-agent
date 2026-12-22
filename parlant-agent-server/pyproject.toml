@@ -14,6 +14,10 @@ dependencies = [
     "aiomysql>=0.3.2",
     "PyJWT>=2.8",          # AUTH_MODE=gateway：RS256 验签 + PyJWKClient 拉 IAM JWKS（doc09 §4.1）
     "cryptography>=42",    # PyJWT RS256 验签（AUTH_MODE=gateway，JWKS 公钥，E2E-1）
+    "boto3>=1.34",
+    "python-multipart>=0.0.9",
+    "pyyaml>=6.0",
+    "requests>=2.34.2",
 ]
 
 [project.optional-dependencies]

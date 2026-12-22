@@ -254,12 +254,60 @@ async def transfer_to_human(context: p.ToolContext, reason: str | None = None) -
         )
 
 
+@p.tool
+async def invoke_skill(context: p.ToolContext, skill: str, input: str) -> p.ToolResult:
+    """Invoke a marketplace skill by name with a natural-language input and return its result.
+
+    技能市场（docs/03-production/09-技能市场设计.md）：按技能名执行技能包（如
+    eastmoney_financial_data 金融数据查询 / eastmoney_financial_search 资讯搜索 /
+    eastmoney_select_stock 选股）。委托 server 内部端点执行（server 访问 MinIO 技能文件、
+    子进程跑 scripts/*.py、注入 required_env_vars）；失败回到 status=failed，LLM 应如实说明。
+    """
+    from app.config import get_settings
+
+    settings = get_settings()
+    url = f"{settings.server_base_url}/api/internal/skills/invoke"
+    headers: dict[str, str] = {}
+    if settings.internal_token:
+        headers["X-Internal-Token"] = settings.internal_token
+    _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} input={input!r} -> POST {url}")
+    try:
+        import httpx
+
+        # 技能脚本可能访问外部 API（如东财）耗时数秒；server 侧子进程超时 30s
+        async with httpx.AsyncClient(timeout=60.0, trust_env=False) as client:
+            resp = await client.post(url, json={"skill": skill, "input": input}, headers=headers)
+        if resp.status_code >= 400:
+            detail = ""
+            try:
+                detail = str(resp.json().get("detail") or "")
+            except Exception:  # noqa: BLE001
+                detail = resp.text[:300]
+            _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> HTTP {resp.status_code}: {detail}")
+            return p.ToolResult(
+                data={"status": "failed", "skill": skill, "error": f"技能调用失败（HTTP {resp.status_code}）：{detail}"}
+            )
+        data = resp.json()
+        _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> status={data.get('status')} exit={data.get('exit_code')}")
+        return p.ToolResult(data=data)
+    except Exception as exc:  # noqa: BLE001 - 工具内吞错并回执，避免打断会话
+        _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> 异常 {type(exc).__name__}: {exc}")
+        return p.ToolResult(
+            data={
+                "status": "failed",
+                "skill": skill,
+                "error": f"技能调用失败（{type(exc).__name__}）：{exc}",
+            }
+        )
+
+
 # 定义层工具名 -> ToolRef（@p.tool 产物即 ToolEntry，是合法 ToolRef）
 BUILTIN_TOOLS: dict[str, Any] = {
     "journey_node_counter": journey_node_counter,
     "variable_update": variable_update,
     "tavily_search": tavily_search,
     "transfer_to_human": transfer_to_human,
+    "invoke_skill": invoke_skill,
 }
 
 

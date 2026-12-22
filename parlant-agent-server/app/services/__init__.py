@@ -8,5 +8,6 @@
 
 from app.services.agents import AgentDefinitionService, PublishError
 from app.services.sessions import SessionService
+from app.services.skills import SkillError, SkillService
 
-__all__ = ["AgentDefinitionService", "PublishError", "SessionService"]
+__all__ = ["AgentDefinitionService", "PublishError", "SessionService", "SkillError", "SkillService"]

@@ -12,6 +12,7 @@ import Home from './pages/Home'
 import Observability from './pages/Observability'
 import Placeholder from './pages/Placeholder'
 import Settings from './pages/Settings'
+import Skills from './pages/Skills'
 import Simulate from './pages/Simulate'
 import Versions from './pages/Versions'
 
@@ -26,11 +27,7 @@ createRoot(document.getElementById('root')!).render(
           <Route element={<AppLayout />}>
             <Route path="/build" element={<Build />} />
             <Route path="/build/versions" element={<Versions />} />
-            {/* 预留功能：技能市场（阶段7 技能平台）、渠道部署（阶段5 §5.8） */}
-            <Route
-              path="/skills"
-              element={<Placeholder title="技能市场" desc="技能插件的安装、配置与编排（预留 · 规划见 plan/阶段7-技能平台）" backTo="/build" backLabel="返回 Agent 构建" />}
-            />
+            <Route path="/skills" element={<Skills />} />
             <Route path="/deploy" element={<Deploy />} />
             <Route path="/simulate" element={<Simulate />} />
             <Route path="/console" element={<Console />} />
