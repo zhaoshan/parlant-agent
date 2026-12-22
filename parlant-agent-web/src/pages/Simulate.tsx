@@ -316,7 +316,7 @@ export default function Simulate() {
                 onClick={() => openSession(s.session_id, s.valid, s.invalid_reason, s.mode)}
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--ink)]">
                     <span
                       className={`mr-1 inline-block h-1.5 w-1.5 flex-none rounded-full ${
                         s.valid ? 'bg-[var(--success)]' : 'bg-[var(--muted)]'
@@ -325,9 +325,9 @@ export default function Simulate() {
                     {s.title ?? '未命名会话'}
                   </span>
                   {s.agent_status === 'draft' && (
-                    <span className="flex-none rounded bg-[var(--warning-weak)] px-1 py-0.5 text-[11px] font-medium text-[var(--warning)]">草稿</span>
+                    <span className="flex-none whitespace-nowrap rounded bg-[var(--warning-weak)] px-1 py-0.5 text-[11px] font-medium text-[var(--warning)]">草稿</span>
                   )}
-                  <span className="ml-auto text-[11px] text-[var(--muted)]">
+                  <span className="flex-none whitespace-nowrap text-[11px] text-[var(--muted)]">
                     {s.valid ? '进行中' : s.invalid_reason === 'timeout' ? '超时' : '已结束'}
                   </span>
                   <button
@@ -408,14 +408,16 @@ export default function Simulate() {
                   {m.role === 'agent' && (
                     <div className="flex items-center gap-2">
                       {m.trace_id && (
-                        <button
+                        <a
                           className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--primary)] hover:underline"
-                          onClick={() => navigate(`/obs?trace=${encodeURIComponent(m.trace_id ?? '')}&session=${encodeURIComponent(activeId ?? '')}`)}
+                          href={`/obs?trace=${encodeURIComponent(m.trace_id ?? '')}&session=${encodeURIComponent(activeId ?? '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
                         >
                           <TraceIcon size={12} />
                           查看链路
                           <span className="mono text-[11px] text-[var(--muted)]">{m.trace_id.slice(0, 8)}…</span>
-                        </button>
+                        </a>
                       )}
                     </div>
                   )}
@@ -509,12 +511,14 @@ export default function Simulate() {
                 return tid ? (
                   <>
                     最近 Agent 回复 trace_id
-                    <button
+                    <a
                       className="mono mt-1.5 block break-all text-left text-[12px] underline-offset-2 hover:underline"
-                      onClick={() => navigate(`/obs?trace=${encodeURIComponent(tid)}&session=${encodeURIComponent(activeId ?? '')}`)}
+                      href={`/obs?trace=${encodeURIComponent(tid)}&session=${encodeURIComponent(activeId ?? '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
                       {tid}
-                    </button>
+                    </a>
                     <span className="mt-1 block text-[12px] opacity-80">
                       点击跳转「追踪与观测 · 链路浏览」；process → guideline_matcher → tool_caller → message_generation
                     </span>
