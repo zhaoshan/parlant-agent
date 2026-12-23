@@ -81,11 +81,42 @@ parlant-agent/
 7. **Parllant 陷阱**：建会话前必须先建客户（否则 ItemNotFoundError）；`POST /sessions` body 传 id 被忽略；事件 DTO 的 `source/kind` 在顶层、`data` 内才是 message/status；p.Server() 核心 store 默认 transient（实体不落盘，靠启动时重建）。
 8. **tool 节点必须补建 REEVALUATION 关系**（`agent_loader._build_journey`）：loader 直接 `_create_state` 会绕过 SDK `_transition` 的关系创建 → 迭代2 `find_guidelines_that_need_reevaluation` 反查不到 → 重评估返回 0 → **tool→fork 不推进**（tool 节点滞留、就地吐一句）。修后 `engine.reeval reevaluate=N`（=旅程节点数）即正常。**任何"分支依赖工具结果"的旅程都依赖这条关系**；变量默认值**勿承载具体业务断言**（全量注入 LLM，会在无关节点被当事实引用，见 `docs/to-follow-up/挽留计数与工具职责.md`）。
 
-## 六、术语对照（简体中文 → Parlant 英文）
+## 六、工程化 Harness（开发流程强制）
+
+> 通过 `.claude/rules/`（约束）+ `.claude/hooks/`（自动拦截）+ `.claude/commands/`（场景命令）保证代码质量。
+> 规则对 Claude 是上下文，**hooks 才是硬拦截**；所有不满足门禁的收尾会被 Stop hook 打回。
+
+### 工作流（每个功能/缺陷都按此走）
+1. 写规格：`/feature-spec <name>`（或手工在 `docs/specs/<feature>.md`）写 **EARS 验收标准**（`AC-<模块>-<序号>`），禁止“功能正常”这类不可判定描述。
+2. 每个 AC 至少 1 个可执行测试，测试名/注释引用 AC 编号；改生产代码必须同时改同子应用测试。
+3. 实现后跑 `/acceptance-review` 与 `/quality-gate`，通过后再提交。
+4. 部署前跑 `/deploy-check`。
+
+### Rules（`.claude/rules/`，自动加载）
+- `testing.md`：**全项目强制** EARS 验收标准 + AC→可执行测试映射 + 三个子应用测试约定（runtime/server: pytest；web: Vitest+Testing Library）。
+- `engineering-standards.md`：边界条件、错误处理、多副本部署、业务并发、安全、兼容性、可观测性统一要求 + 交付门禁说明。
+- `architecture-runtime.md` / `architecture-server.md` / `architecture-web.md`（path-scoped）：各子应用目录结构、分层边界、接口契约、禁止规则。
+- `api-contracts.md`（path-scoped）：定义 schema / REST / SSE / 鉴权 / 工具与检索器结果契约。
+
+### Hooks（`.claude/settings.json` → `.claude/hooks/`）
+- `PreToolUse(Bash)` → `pre-bash-guard.sh`：拦截危险命令（rm -rf 根、force push main、`curl|sh`、git add .env）。
+- `PostToolUse(Edit|Write)` → `post-edit-check.sh`：单文件快速检查（Python 语法+ruff+策略 SAST；web tsc+oxlint+策略；依赖清单变更触发 SCA 提示）。
+- `Stop` → `stop-delivery-gate.sh`：**交付门禁**——changed-lines 的 ruff/mypy/bandit + web `tsc -b`/oxlint + secret/SAST 策略扫描 + 同一子应用测试文件与 `AC-` 引用校验 + pytest/vitest 执行；失败 exit 2 打回。
+- `SessionStart` → `session-start.sh`：提示缺失的工具链（请先 `uv sync` / `npm install`）。
+- 工具链：server/runtime `uv sync` 会装 dev 组（pytest/ruff/mypy/bandit/pip-audit）；web `npm install` 含 vitest/jsdom/@testing-library。
+
+### Commands（`.claude/commands/`）
+- `/feature-spec <name>`：生成 EARS 验收标准与测试映射（不改代码）
+- `/acceptance-review`：对照 AC 与工程规范审查当前变更
+- `/quality-gate`：运行完整交付门禁（lint/类型/SAST/策略/AC 测试约束/测试）
+- `/security-scan`：secrets + SAST（bandit+策略）+ SCA（npm audit / pip-audit）
+- `/deploy-check`：部署前检查（依赖/env/schema/重启/契约）
+
+## 七、术语对照（简体中文 → Parlant 英文）
 
 Guideline=指南 · Journey=旅程 · JourneyState=状态 · Canned Response=预设话术 · Context Variable=变量 · Glossary=术语表 · Tool=工具 · Retriever=检索器 · Relationship=关系 · Observation=观察 · AgentDefinition=定义。
 
-## 七、当前进度速查
+## 八、当前进度速查
 
 - **阶段0~2 完成**（环境 / runtime 最小可用 / 定义转换+多 Agent）。
 - **阶段3 进行中**：3.1-3.4 + 消息历史 + 会话生命周期/渠道 + 草稿试跑 + 旅程配置审计 + 内置工具 + 版本规则 已实现并验证；web 聊天/构建页已能跑通定义加载与模拟对话。

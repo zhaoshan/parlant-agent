@@ -85,6 +85,7 @@ flowchart LR
 | [08-guideline匹配性能优化评估.md](06-dev-process/08-guideline匹配性能优化评估.md) | 方案评估（未开发）：单轮 23~28 次 LLM 调用 / 29.7K+ 字符 prompt 的量与根因，批大小策略 + prompt 裁剪分层方案与 A/B 验证 |
 | [09-M1-API加固与输入审核实施方案.md](06-dev-process/09-M1-API加固与输入审核实施方案.md) | M1 实施方案：server JWT + 权限点目录 + runtime 内部 token + 输入审核 + 审计；**兼容未来统一接入层（Gateway+IAM 权限体系）的可插拔 AuthProvider 接缝设计** |
 | [10-网关接入首阶段最小实现-E2E-1范围.md](06-dev-process/10-网关接入首阶段最小实现-E2E-1范围.md) | 跨 unify-iam-server ↔ parlant-agent 的 E2E-1 最小闭环范围：IAM 极简登录签 JWT（RS256+JWKS）+ parlant-agent gateway Provider 翻译上下文；三契约锁死；SSO/数据策略延后 E2E-2 |
+| [12-Claude-Code工程化Harness.md](06-dev-process/12-Claude-Code工程化Harness.md) | Claude Code 工程化 Harness：rules/hooks/commands、EARS 验收标准→测试门禁 |
 
 ### 待跟进问题（to-follow-up）
 | 文档 | 状态 |

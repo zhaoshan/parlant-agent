@@ -7,7 +7,13 @@ Thumbs.db
 *.swo
 
 # ================= Claude Code 本地配置 =================
-.claude/
+# 共享 harness（rules/hooks/commands/settings.json）入库；个人本地配置忽略
+.claude/*
+!.claude/rules/
+!.claude/hooks/
+!.claude/commands/
+!.claude/skills/
+!.claude/settings.json
 
 # ================= Python =================
 __pycache__/
