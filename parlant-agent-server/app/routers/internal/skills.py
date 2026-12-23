@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.routers.internal.agents import require_internal_token
-from app.services.skills import SkillError
+from app.services.skills import ERR_INTERNAL, SkillError
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
@@ -24,9 +25,19 @@ class SkillInvokeBody(BaseModel):
 
 
 @router.post("/skills/invoke", dependencies=[Depends(require_internal_token)])
-async def invoke_skill(body: SkillInvokeBody, request: Request) -> dict[str, Any]:
+async def invoke_skill(body: SkillInvokeBody, request: Request) -> Any:
     """执行技能（按名）：{skill, input} → {status, skill, exit_code, output|error, truncated}。"""
     try:
         return await request.app.state.skill_service.invoke(body.skill, body.input)
     except SkillError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        # 结构化 error_code（runtime invoke_skill 解析后回传 LLM）；detail 保持可读文案
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail, "error_code": exc.error_code},
+        )
+    except Exception as exc:  # noqa: BLE001 - 不让内部堆栈泄漏到 runtime/LLM
+        print(f"[skills] invoke 内部错误：{type(exc).__name__}: {exc}")
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "技能执行内部错误", "error_code": ERR_INTERNAL},
+        )

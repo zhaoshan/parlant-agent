@@ -254,6 +254,40 @@ async def transfer_to_human(context: p.ToolContext, reason: str | None = None) -
         )
 
 
+async def _resolve_skill_plan_result(data: dict[str, Any], skill: str, input_text: str) -> dict[str, Any]:
+    """server 返回文本型技能执行计划（requires_llm）时，由 runtime LLM runner 执行；脚本结果原样透传。"""
+    if data.get("status") == "requires_llm" and data.get("mode") == "llm":
+        from app.services import skill_runner
+
+        plan_input = data.get("input")
+        return await skill_runner.run_llm_skill(
+            str(data.get("skill") or skill),
+            str(data.get("instructions") or ""),
+            str(plan_input if plan_input is not None else input_text),
+            float(data.get("timeout_seconds") or skill_runner.DEFAULT_TIMEOUT_SECONDS),
+        )
+    return data
+
+
+def _skill_http_error_payload(status_code: int, body: Any, skill: str) -> dict[str, Any]:
+    """把 server 内部端点的 HTTP 错误体转成 LLM 可见的 failed 结果（保留结构化 error_code）。"""
+    detail = ""
+    error_code = ""
+    if isinstance(body, dict):
+        detail = str(body.get("detail") or "")
+        error_code = str(body.get("error_code") or "")
+    elif body is not None:
+        detail = str(body)[:300]
+    payload: dict[str, Any] = {
+        "status": "failed",
+        "skill": skill,
+        "error": f"技能调用失败（HTTP {status_code}）：{detail or '未知错误'}",
+    }
+    if error_code:
+        payload["error_code"] = error_code
+    return payload
+
+
 @p.tool
 async def invoke_skill(context: p.ToolContext, skill: str, input: str) -> p.ToolResult:
     """Invoke a marketplace skill by name with a natural-language input and return its result.
@@ -278,17 +312,19 @@ async def invoke_skill(context: p.ToolContext, skill: str, input: str) -> p.Tool
         async with httpx.AsyncClient(timeout=60.0, trust_env=False) as client:
             resp = await client.post(url, json={"skill": skill, "input": input}, headers=headers)
         if resp.status_code >= 400:
-            detail = ""
             try:
-                detail = str(resp.json().get("detail") or "")
+                body: Any = resp.json()
             except Exception:  # noqa: BLE001
-                detail = resp.text[:300]
-            _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> HTTP {resp.status_code}: {detail}")
-            return p.ToolResult(
-                data={"status": "failed", "skill": skill, "error": f"技能调用失败（HTTP {resp.status_code}）：{detail}"}
-            )
+                body = resp.text[:300]
+            _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> HTTP {resp.status_code}: {str(body)[:300]}")
+            return p.ToolResult(data=_skill_http_error_payload(resp.status_code, body, skill))
         data = resp.json()
-        _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> status={data.get('status')} exit={data.get('exit_code')}")
+        if isinstance(data, dict):
+            data = await _resolve_skill_plan_result(data, skill, input)
+        _log(
+            f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> status={data.get('status') if isinstance(data, dict) else data} "
+            f"mode={data.get('mode') if isinstance(data, dict) else None} exit={data.get('exit_code') if isinstance(data, dict) else None}"
+        )
         return p.ToolResult(data=data)
     except Exception as exc:  # noqa: BLE001 - 工具内吞错并回执，避免打断会话
         _log(f"invoke_skill: [{_ctx(context)}] skill={skill!r} -> 异常 {type(exc).__name__}: {exc}")

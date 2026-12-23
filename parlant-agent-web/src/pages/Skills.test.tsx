@@ -1,0 +1,104 @@
+// AC-SKILLEXEC-12：技能详情页预检 / 试运行展示（规格 docs/specs/skill-invoke-execution.md）
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import Skills from './Skills'
+
+const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
+  detail: vi.fn(),
+  preflight: vi.fn(),
+  test: vi.fn(),
+}))
+
+vi.mock('../api/client', () => ({
+  skillsApi: {
+    list: mocks.list,
+    detail: mocks.detail,
+    preflight: mocks.preflight,
+    test: mocks.test,
+    download: vi.fn(),
+    remove: vi.fn(),
+    update: vi.fn(),
+    create: vi.fn(),
+    importZip: vi.fn(),
+    file: vi.fn(),
+  },
+}))
+
+const skill = {
+  id: 'skl_1',
+  name: 'eastmoney_financial_data',
+  description: '测试技能',
+  version: '1.0.0',
+  category: '金融数据',
+  tags: [],
+  source: 'preset',
+  is_preset: true,
+  files: [{ path: 'SKILL.md', size: 10, content_type: 'text/markdown' }],
+  file_count: 1,
+  total_size: 10,
+  status: 'active',
+  created_at: '2026-12-22T00:00:00',
+  updated_at: '2026-12-22T00:00:00',
+}
+
+describe('Skills detail preflight & test run', () => {
+  beforeEach(() => {
+    mocks.list.mockResolvedValue({ skills: [skill], count: 1 })
+    mocks.detail.mockResolvedValue({ ...skill, skill_md: '# 文档' })
+    mocks.preflight.mockResolvedValue({
+      ok: false,
+      errors: ['[SKILL_NO_ENTRY] 技能不含可执行脚本'],
+      warnings: ['缺少环境变量：NEED_ENV_X（请配置到 server .env）'],
+      entry: null,
+      input_mode: 'argv',
+      timeout_seconds: 30,
+      scripts: [],
+    })
+    mocks.test.mockResolvedValue({
+      status: 'ok',
+      skill: skill.name,
+      exit_code: 0,
+      output: '试运行输出',
+      truncated: false,
+      output_empty: false,
+      warnings: [],
+    })
+  })
+
+  it('displays preflight and test run results__AC_SKILLEXEC_12', async () => {
+    render(<Skills />)
+    fireEvent.click(await screen.findByText('eastmoney_financial_data'))
+    await screen.findByText('执行检查')
+
+    fireEvent.click(screen.getByRole('button', { name: '预检' }))
+    expect(await screen.findByText(/SKILL_NO_ENTRY/)).toBeInTheDocument()
+    expect(screen.getByText(/缺少环境变量：NEED_ENV_X/)).toBeInTheDocument()
+    expect(mocks.preflight).toHaveBeenCalledWith('skl_1')
+
+    const input = screen.getByPlaceholderText(/试运行输入/)
+    fireEvent.change(input, { target: { value: '中证医疗指数点位' } })
+    fireEvent.click(screen.getByRole('button', { name: '试运行' }))
+    expect(await screen.findByText('试运行输出')).toBeInTheDocument()
+    expect(mocks.test).toHaveBeenCalledWith('skl_1', '中证医疗指数点位')
+  })
+
+  it('shows llm plan for text-only skill__AC_SKILLEXEC_17', async () => {
+    mocks.test.mockResolvedValueOnce({
+      status: 'requires_llm',
+      mode: 'llm',
+      skill: skill.name,
+      instructions: '# 流程\n1. 先分析\n2. 再输出结论',
+      input: '测试',
+      timeout_seconds: 60,
+    })
+    render(<Skills />)
+    fireEvent.click(await screen.findByText('eastmoney_financial_data'))
+    await screen.findByText('执行检查')
+    const input = screen.getByPlaceholderText(/试运行输入/)
+    fireEvent.change(input, { target: { value: '测试' } })
+    fireEvent.click(screen.getByRole('button', { name: '试运行' }))
+    expect(await screen.findByText(/文本型技能（LLM 模式）/)).toBeInTheDocument()
+    expect(screen.getByText(/1\. 先分析/)).toBeInTheDocument()
+  })
+})

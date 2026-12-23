@@ -371,6 +371,37 @@ export const skillsApi = {
     request<{ path: string; content: string; content_type: string; size: number }>(
       `/api/skills/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`,
     ),
+  preflight: (id: string) =>
+    request<{
+      ok: boolean
+      errors: string[]
+      warnings: string[]
+      entry: string | null
+      input_mode: string
+      timeout_seconds: number
+      scripts: string[]
+      skill?: string
+      status?: string
+    }>(`/api/skills/${encodeURIComponent(id)}/preflight`),
+  test: (id: string, input: string) =>
+    request<{
+      status: string
+      mode?: string
+      skill?: string
+      exit_code?: number
+      output?: string
+      instructions?: string
+      input?: string
+      error?: string
+      error_code?: string
+      truncated?: boolean
+      output_empty?: boolean
+      warnings?: string[]
+    }>(`/api/skills/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input }),
+    }),
   download: async (id: string, filename: string) => {
     const token = getToken()
     const resp = await fetch(`/api/skills/${encodeURIComponent(id)}/download`, {

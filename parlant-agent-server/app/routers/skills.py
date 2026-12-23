@@ -117,6 +117,37 @@ async def get_skill(
         raise _http(exc) from exc
 
 
+class SkillTestBody(BaseModel):
+    input: str = Field(default="", max_length=4000, description="传给技能脚本的输入文本")
+
+
+@skills_router.get("/{skill_id}/preflight")
+async def preflight_skill(
+    skill_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(AGENT_READ)),
+) -> dict[str, Any]:
+    """技能预检：执行契约（entry/input_mode/timeout）校验 + Python 语法检查 + env 告警。"""
+    try:
+        return await _svc(request).preflight(skill_id)
+    except SkillError as exc:
+        raise _http(exc) from exc
+
+
+@skills_router.post("/{skill_id}/test")
+async def test_skill(
+    skill_id: str,
+    body: SkillTestBody,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(AGENT_BUILD)),
+) -> dict[str, Any]:
+    """试运行技能（管理台用）：按 id/name 执行，返回 {status, output|error, ...}。"""
+    try:
+        return await _svc(request).invoke(skill_id, body.input)
+    except SkillError as exc:
+        raise _http(exc) from exc
+
+
 @skills_router.get("/{skill_id}/file")
 async def get_skill_file(
     skill_id: str,

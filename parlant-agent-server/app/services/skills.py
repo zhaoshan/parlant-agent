@@ -21,10 +21,12 @@ import json
 import mimetypes
 import os
 import re
+import signal
 import sys
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +41,28 @@ MAX_FILES = 200
 
 # 技能执行（invoke_skill）：子进程超时 + 输出截断（放进 LLM 上下文的 stdout 上限）
 INVOKE_TIMEOUT_SECONDS = 30.0
+LLM_INVOKE_TIMEOUT_SECONDS = 60.0
+MAX_INVOKE_TIMEOUT_SECONDS = 300.0
 MAX_OUTPUT_CHARS = 8000
+INPUT_MODES = ("argv", "stdin")
+
+# 结构化错误码（LLM/调用方可判别；与 detail 文案并存）
+ERR_NOT_FOUND = "SKILL_NOT_FOUND"
+ERR_DISABLED = "SKILL_DISABLED"
+ERR_INVALID_REQUEST = "SKILL_INVALID_REQUEST"
+ERR_NO_ENTRY = "SKILL_NO_ENTRY"
+ERR_NO_INSTRUCTIONS = "SKILL_NO_INSTRUCTIONS"
+ERR_INVALID_SPEC = "SKILL_INVALID_SPEC"
+ERR_MISSING_ENV = "SKILL_MISSING_ENV"
+ERR_STORAGE_UNAVAILABLE = "SKILL_STORAGE_UNAVAILABLE"
+ERR_LAUNCH_FAILED = "SKILL_LAUNCH_FAILED"
+ERR_TIMEOUT = "SKILL_TIMEOUT"
+ERR_EXIT_NONZERO = "SKILL_EXIT_NONZERO"
+ERR_PREFLIGHT_FAILED = "SKILL_PREFLIGHT_FAILED"
+ERR_INTERNAL = "SKILL_INTERNAL_ERROR"
+# 警告码（status=ok 时的非致命提示）
+WARN_EMPTY_OUTPUT = "SKILL_EMPTY_OUTPUT"
+WARN_OUTPUT_TRUNCATED = "SKILL_OUTPUT_TRUNCATED"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.S)
@@ -60,11 +83,12 @@ _EXTRA_CONTENT_TYPES = {
 
 
 class SkillError(Exception):
-    """技能市场业务错误（router 转 HTTPException）。"""
+    """技能市场业务错误（router 转 HTTPException / 内部端点返回结构化 error_code）。"""
 
-    def __init__(self, status_code: int, detail: str) -> None:
+    def __init__(self, status_code: int, detail: str, error_code: str = "SKILL_ERROR") -> None:
         self.status_code = status_code
         self.detail = detail
+        self.error_code = error_code
         super().__init__(detail)
 
 
@@ -165,15 +189,184 @@ def _normalize_skill_md_key(files: dict[str, bytes]) -> str:
 
 
 def _compact_and_truncate(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> tuple[str, bool]:
-    """压缩 JSON（去缩进/空白省 token）并截断到 max_chars；返回 (text, truncated)。"""
+    """压缩 JSON（去缩进/空白省 token）并截断到 max_chars；返回 (text, truncated)。
+
+    - JSON 超长：返回合法 JSON `{"_truncated":true,"preview":"..."}`（避免截断成非法 JSON）
+    - 非 JSON 超长：截断并追加 `…(truncated)` 后缀
+    """
     s = (text or "").strip()
+    is_json = False
     try:
         s = json.dumps(json.loads(s), ensure_ascii=False, separators=(",", ":"))
+        is_json = True
     except Exception:  # noqa: BLE001 - 非 JSON 输出原样处理
         pass
     if len(s) > max_chars:
+        if is_json:
+            wrapped = json.dumps(
+                {"_truncated": True, "preview": s[:max_chars]},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            return wrapped, True
         return s[:max_chars] + "…(truncated)", True
     return s, False
+
+
+def _kill_process_group(proc: asyncio.subprocess.Process | None) -> None:
+    """超时强杀整个进程组（start_new_session=True 后子进程及其孙进程一并清理）。"""
+    if proc is None:
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
+def _resolve_skill_spec(
+    file_paths: list[str] | tuple[str, ...],
+    frontmatter: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """解析技能执行契约（SKILL.md frontmatter 可声明，全部可选、向后兼容）：
+
+    - ``entry``: 入口 .py 路径（相对技能根目录）；缺省按既有约定：唯一 scripts/*.py，
+      或多脚本时优先 scripts/query.py | main.py | run.py
+    - ``input_mode``: ``argv``（默认，input 作为 argv[1]）| ``stdin``（input 写到标准输入）
+    - ``timeout_seconds``: 单次执行超时秒数，默认 script=30 / llm=60，范围 (0, 300]
+
+    执行模式自动判定（不暴露配置项）：
+    - 有显式 entry 或 scripts/*.py → ``mode="script"``（子进程执行脚本）
+    - 无脚本且无 entry 声明 → ``mode="llm"``（按 SKILL.md 指令由 runtime LLM runner 执行）
+
+    非法配置抛 SkillError（ERR_INVALID_SPEC / ERR_NO_ENTRY）。
+    """
+    fm = frontmatter or {}
+    paths = list(file_paths)
+    scripts = sorted(p for p in paths if p.startswith("scripts/") and p.endswith(".py"))
+
+    raw_entry = fm.get("entry")
+    entry: str | None = None
+    mode = "script"
+    if raw_entry is not None and str(raw_entry).strip():
+        entry = str(raw_entry).strip()
+        while entry.startswith("./"):
+            entry = entry[2:]
+        if entry not in paths:
+            raise SkillError(422, f"frontmatter entry 指向的文件不存在：{entry}", ERR_INVALID_SPEC)
+        if not entry.endswith(".py"):
+            raise SkillError(422, f"entry 必须是 .py 文件：{entry}", ERR_INVALID_SPEC)
+    elif not scripts:
+        mode = "llm"
+        entry = None
+    else:
+        entry = scripts[0]
+        if len(scripts) > 1:
+            for pref in ("scripts/query.py", "scripts/main.py", "scripts/run.py"):
+                if pref in scripts:
+                    entry = pref
+                    break
+            else:
+                raise SkillError(
+                    422,
+                    f"技能有多个脚本，无法确定入口：{scripts}（可在 SKILL.md frontmatter 声明 entry）",
+                    ERR_NO_ENTRY,
+                )
+
+    if mode == "script":
+        input_mode = str(fm.get("input_mode") or "argv").strip().lower()
+        if input_mode not in INPUT_MODES:
+            raise SkillError(
+                422,
+                f"SKILL.md frontmatter input_mode 非法：{input_mode!r}（只支持 argv / stdin）",
+                ERR_INVALID_SPEC,
+            )
+        default_timeout = INVOKE_TIMEOUT_SECONDS
+    else:
+        input_mode = "argv"
+        default_timeout = LLM_INVOKE_TIMEOUT_SECONDS
+
+    raw_timeout = fm.get("timeout_seconds", default_timeout)
+    try:
+        timeout_seconds = float(raw_timeout)
+    except (TypeError, ValueError) as exc:
+        raise SkillError(422, f"timeout_seconds 非法：{raw_timeout!r}", ERR_INVALID_SPEC) from exc
+    if not (0 < timeout_seconds <= MAX_INVOKE_TIMEOUT_SECONDS):
+        raise SkillError(
+            422,
+            f"timeout_seconds 必须在 (0, {int(MAX_INVOKE_TIMEOUT_SECONDS)}] 秒内：{raw_timeout!r}",
+            ERR_INVALID_SPEC,
+        )
+
+    return {
+        "mode": mode,
+        "entry": entry,
+        "input_mode": input_mode,
+        "timeout_seconds": timeout_seconds,
+    }
+
+
+def skill_preflight(
+    files: dict[str, bytes],
+    frontmatter: dict[str, Any] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """技能预检（导入时 / 详情页按需执行）：返回 {ok, errors, warnings, mode, entry, input_mode, timeout_seconds, scripts}。
+
+    - errors（阻断导入）：entry 非法/不存在、多脚本无法定入口、input_mode/timeout 非法、Python 语法错误
+    - warnings（不阻断）：required_env_vars 未配置
+    - 无脚本技能自动判定为 mode="llm"（按 SKILL.md 指令执行），属于合法可执行技能
+    """
+    fm = frontmatter or {}
+    paths = sorted(files)
+    scripts = [p for p in paths if p.startswith("scripts/") and p.endswith(".py")]
+    errors: list[str] = []
+    warnings: list[str] = []
+    entry: str | None = None
+    input_mode = "argv"
+    timeout_seconds = INVOKE_TIMEOUT_SECONDS
+    mode = "script"
+
+    try:
+        spec = _resolve_skill_spec(paths, fm)
+        mode = spec["mode"]
+        entry = spec["entry"]
+        input_mode = spec["input_mode"]
+        timeout_seconds = spec["timeout_seconds"]
+    except SkillError as exc:
+        errors.append(f"[{exc.error_code}] {exc.detail}")
+
+    # Python 语法检查（仅 script 模式：scripts 下全部 .py + 显式 entry）
+    if mode == "script":
+        py_paths = sorted(set(scripts + ([entry] if entry else [])))
+        for path in py_paths:
+            source = files.get(path, b"").decode("utf-8", errors="replace")
+            try:
+                compile(source, path, "exec")
+            except SyntaxError as exc:
+                errors.append(f"Python 语法错误（{path}:{exc.lineno}）：{exc.msg}")
+
+    required_env_vars = fm.get("required_env_vars") or []
+    if isinstance(required_env_vars, str):
+        required_env_vars = [required_env_vars]
+    env_map = os.environ if env is None else env
+    missing = [str(v) for v in required_env_vars if not str(env_map.get(str(v), "")).strip()]
+    if missing:
+        warnings.append(f"缺少环境变量：{', '.join(missing)}（请配置到 server .env）")
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "mode": mode,
+        "entry": entry,
+        "input_mode": input_mode,
+        "timeout_seconds": timeout_seconds,
+        "scripts": scripts,
+    }
 
 
 class SkillService:
@@ -199,20 +392,20 @@ class SkillService:
     async def _put(self, key: str, data: bytes, content_type: str) -> None:
         try:
             await asyncio.to_thread(self._storage.put_bytes, self._bucket, key, data, content_type)
-        except Exception as exc:  # noqa: BLE001
-            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}", ERR_STORAGE_UNAVAILABLE) from exc
 
     async def _get(self, key: str) -> bytes:
         try:
             return await asyncio.to_thread(self._storage.get_bytes, self._bucket, key)
-        except Exception as exc:  # noqa: BLE001
-            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}", ERR_STORAGE_UNAVAILABLE) from exc
 
     async def _delete_prefix(self, prefix: str) -> None:
         try:
             await asyncio.to_thread(self._storage.delete_prefix, self._bucket, prefix)
-        except Exception as exc:  # noqa: BLE001
-            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:
+            raise SkillError(503, f"MinIO 不可用：{type(exc).__name__}: {exc}", ERR_STORAGE_UNAVAILABLE) from exc
 
     async def _write_files(self, prefix: str, files: dict[str, bytes]) -> list[dict[str, Any]]:
         """把文件写入 MinIO 并返回清单；先清理同前缀旧对象（同版本重导时删除已不存在的文件）。"""
@@ -383,6 +576,16 @@ class SkillService:
         elif isinstance(fm.get("required_env_vars"), str):
             required_env_vars = [fm["required_env_vars"]]
 
+        preflight = skill_preflight(files, fm)
+        if not preflight["ok"]:
+            raise SkillError(
+                422,
+                "技能预检失败：" + "；".join(preflight["errors"]),
+                ERR_PREFLIGHT_FAILED,
+            )
+        if preflight["warnings"]:
+            print(f"[skill-service] 预检告警 {name}: {'；'.join(preflight['warnings'])}")
+
         existing = await self._repo.get_by_name(name)
         if existing and existing.get("is_preset") and source != SOURCE_PRESET:
             raise SkillError(403, f"技能「{name}」为预置技能，不允许通过导入覆盖")
@@ -456,43 +659,50 @@ class SkillService:
 
     # ------------------------------------------------------------ 执行（invoke_skill 内置工具经 server 内部端点调用）
     async def invoke(self, skill: str, input: str) -> dict[str, Any]:
-        """执行技能：按 name（或 id）找 active 技能 → scripts/*.py 入口 → 子进程 python <script> <input>。
+        """执行技能：按 name（或 id）找 active 技能 → 解析执行契约 → 子进程运行入口脚本。
 
-        - 入口约定：scripts/ 下唯一 .py（多脚本时优先 query.py/main.py/run.py）
-        - input 作为唯一位置参数 argv[1]（东财 3 个技能均符合：query.py/search.py/stock_screen.py）
-        - 环境变量：按 SKILL.md frontmatter `required_env_vars` 从 server 进程 os.environ（含 .env）注入
-        - 返回 {status: ok|failed, skill, exit_code, output|error, truncated}；失败不抛错（LLM 可见）
+        执行契约见 ``_resolve_skill_spec``（frontmatter 可选 entry / input_mode / timeout_seconds；
+        全部缺省时兼容既有约定：唯一 scripts/*.py，或优先 scripts/query.py|main.py|run.py；
+        input 作为唯一位置参数 argv[1]）。
+        返回：
+        - 无脚本技能（mode=llm）：返回执行计划 {status:"requires_llm", mode:"llm", skill, instructions, input, timeout_seconds}
+          （由 runtime LLM runner 按 SKILL.md 执行）
+        - script 成功: {status:"ok", skill, exit_code:0, output, truncated, output_empty, warnings[]}
+        - script 失败: {status:"failed", skill, error_code, exit_code?, stdout?, stderr?, error}
+        失败不抛异常（LLM 可见）；预执行校验错误抛 SkillError（带 error_code，内部端点转结构化 JSON）。
         """
         skill_name = (skill or "").strip()
         if not skill_name:
-            raise SkillError(422, "skill 参数不能为空")
+            raise SkillError(422, "skill 参数不能为空", ERR_INVALID_REQUEST)
         row = await self._repo.get_by_name(skill_name) or await self._repo.get(skill_name)
         if not row:
             names = [s["name"] for s in await self._repo.list(limit=100)]
-            raise SkillError(404, f"技能不存在：{skill_name}（可用：{', '.join(names) or '无'}）")
+            raise SkillError(
+                404,
+                f"技能不存在：{skill_name}（可用：{', '.join(names) or '无'}）",
+                ERR_NOT_FOUND,
+            )
         if row.get("status") != "active":
-            raise SkillError(409, f"技能已停用：{row['name']}")
+            raise SkillError(409, f"技能已停用：{row['name']}", ERR_DISABLED)
 
         files = row.get("files") or []
-        scripts = sorted(
-            f["path"] for f in files
-            if f["path"].startswith("scripts/") and f["path"].endswith(".py")
+        spec = _resolve_skill_spec(
+            [f["path"] for f in files], row.get("frontmatter") or None
         )
-        if not scripts:
-            raise SkillError(422, f"技能 {row['name']} 不含可执行脚本（scripts/*.py）")
-        entry = scripts[0]
-        if len(scripts) > 1:
-            for pref in ("scripts/query.py", "scripts/main.py", "scripts/run.py"):
-                if pref in scripts:
-                    entry = pref
-                    break
-            else:
-                raise SkillError(422, f"技能 {row['name']} 有多个脚本，无法确定入口：{scripts}")
+        if spec["mode"] == "llm":
+            return await self._build_llm_plan(row, input or "", spec)
+        entry: str = spec["entry"]
+        input_mode: str = spec["input_mode"]
+        timeout_seconds: float = spec["timeout_seconds"]
 
         required = [str(v) for v in (row.get("required_env_vars") or [])]
         missing = [v for v in required if not os.environ.get(v)]
         if missing:
-            raise SkillError(422, f"技能 {row['name']} 缺少环境变量：{', '.join(missing)}（请配置到 server .env）")
+            raise SkillError(
+                422,
+                f"技能 {row['name']} 缺少环境变量：{', '.join(missing)}（请配置到 server .env）",
+                ERR_MISSING_ENV,
+            )
         env = {
             "PATH": os.environ.get("PATH", ""),
             "PYTHONIOENCODING": "utf-8",
@@ -510,50 +720,131 @@ class SkillService:
                     continue  # 防路径穿越
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
+
+            proc: asyncio.subprocess.Process | None = None
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    str(root / entry),
-                    input or "",
-                    cwd=str(root),
-                    env=env,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
+                if input_mode == "stdin":
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        str(root / entry),
+                        cwd=str(root),
+                        env=env,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
+                    comm = proc.communicate((input or "").encode("utf-8"))
+                else:
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        str(root / entry),
+                        input or "",
+                        cwd=str(root),
+                        env=env,
+                        stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
+                    comm = proc.communicate()
             except Exception as exc:  # noqa: BLE001
-                return {"status": "failed", "skill": row["name"], "error": f"启动技能失败：{type(exc).__name__}: {exc}"}
+                return {
+                    "status": "failed",
+                    "skill": row["name"],
+                    "error_code": ERR_LAUNCH_FAILED,
+                    "error": f"启动技能失败：{type(exc).__name__}: {exc}",
+                }
             try:
-                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=INVOKE_TIMEOUT_SECONDS)
-            except asyncio.TimeoutError:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+                out_b, err_b = await asyncio.wait_for(comm, timeout=timeout_seconds)
+            except TimeoutError:
+                _kill_process_group(proc)
                 await proc.wait()
                 return {
                     "status": "failed",
                     "skill": row["name"],
-                    "error": f"技能执行超时（{INVOKE_TIMEOUT_SECONDS:.0f}s）",
+                    "error_code": ERR_TIMEOUT,
+                    "error": f"技能执行超时（{timeout_seconds:.0f}s）",
                 }
 
         stdout = out_b.decode("utf-8", errors="replace").strip()
         stderr = err_b.decode("utf-8", errors="replace").strip()
         rc = proc.returncode
         if rc != 0:
+            stdout_tail = stdout[-2000:]
+            stderr_tail = stderr[-2000:]
+            parts: list[str] = []
+            if stderr_tail:
+                parts.append(f"stderr: {stderr_tail}")
+            if stdout_tail:
+                parts.append(f"stdout: {stdout_tail}")
             return {
                 "status": "failed",
                 "skill": row["name"],
+                "error_code": ERR_EXIT_NONZERO,
                 "exit_code": rc,
-                "error": (stdout or stderr or f"退出码 {rc}")[:2000],
+                "stdout": stdout_tail,
+                "stderr": stderr_tail,
+                "error": "\n".join(parts) if parts else f"退出码 {rc}",
             }
         output, truncated = _compact_and_truncate(stdout)
+        output_empty = output == ""
+        warnings: list[str] = []
+        if output_empty:
+            warnings.append(WARN_EMPTY_OUTPUT)
+        if truncated:
+            warnings.append(WARN_OUTPUT_TRUNCATED)
         return {
             "status": "ok",
             "skill": row["name"],
             "exit_code": 0,
             "output": output,
             "truncated": truncated,
+            "output_empty": output_empty,
+            "warnings": warnings,
         }
+
+    async def _build_llm_plan(
+        self, row: dict[str, Any], input_text: str, spec: dict[str, Any]
+    ) -> dict[str, Any]:
+        """文本型技能（无脚本）返回 LLM 执行计划：由 runtime 按 SKILL.md 指令调用 LLM 执行。"""
+        files = row.get("files") or []
+        md_path = next(
+            (
+                f["path"]
+                for f in files
+                if f["path"].rsplit("/", 1)[-1].lower() == "skill.md"
+            ),
+            None,
+        )
+        if not md_path:
+            raise SkillError(422, "技能缺少 SKILL.md，无法按指令执行", ERR_NO_INSTRUCTIONS)
+        md_text = (await self._get(self._key(row, md_path))).decode("utf-8", errors="replace")
+        _fm, body = parse_skill_md(md_text)
+        instructions = body.strip() or md_text.strip()
+        return {
+            "status": "requires_llm",
+            "mode": "llm",
+            "skill": row["name"],
+            "instructions": instructions,
+            "input": input_text,
+            "timeout_seconds": spec["timeout_seconds"],
+        }
+
+    async def preflight(self, skill_id: str) -> dict[str, Any]:
+        """对已存技能做预检（下载 .py 文件做语法检查 + 执行契约/环境变量校验）。"""
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}", ERR_NOT_FOUND)
+        py_files: dict[str, bytes] = {}
+        for f in row.get("files") or []:
+            if f["path"].endswith(".py"):
+                py_files[f["path"]] = await self._get(self._key(row, f["path"]))
+        result = skill_preflight(py_files, row.get("frontmatter") or {}, env=os.environ)
+        result["skill"] = row["name"]
+        result["skill_id"] = row["id"]
+        result["status"] = row.get("status")
+        return result
 
     async def delete(self, skill_id: str) -> dict[str, Any]:
         row = await self._repo.get(skill_id)

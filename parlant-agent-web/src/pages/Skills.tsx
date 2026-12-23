@@ -32,6 +32,13 @@ export default function Skills() {
   const [viewing, setViewing] = useState<{ path: string; content: string } | null>(null)
   const [fileLoading, setFileLoading] = useState<string | null>(null)
 
+  // 执行检查（预检）+ 试运行
+  const [preflight, setPreflight] = useState<Awaited<ReturnType<typeof skillsApi.preflight>> | null>(null)
+  const [preflightLoading, setPreflightLoading] = useState(false)
+  const [testInput, setTestInput] = useState('')
+  const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof skillsApi.test>> | null>(null)
+  const [testLoading, setTestLoading] = useState(false)
+
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
@@ -53,11 +60,33 @@ export default function Skills() {
   const openDetail = (s: Skill) => {
     setDetail({ ...s, skill_md: null })
     setDetailLoading(true)
+    setPreflight(null)
+    setTestResult(null)
+    setTestInput('')
     skillsApi
       .detail(s.id)
       .then((d) => setDetail(d))
       .catch((e) => setError(e instanceof Error ? e.message : '加载详情失败'))
       .finally(() => setDetailLoading(false))
+  }
+
+  const runPreflight = (skillId: string) => {
+    setPreflightLoading(true)
+    skillsApi
+      .preflight(skillId)
+      .then(setPreflight)
+      .catch((e) => setError(e instanceof Error ? e.message : '预检失败'))
+      .finally(() => setPreflightLoading(false))
+  }
+
+  const runTest = (skillId: string) => {
+    setTestLoading(true)
+    setTestResult(null)
+    skillsApi
+      .test(skillId, testInput)
+      .then(setTestResult)
+      .catch((e) => setError(e instanceof Error ? e.message : '试运行失败'))
+      .finally(() => setTestLoading(false))
   }
 
   const openFile = (skillId: string, path: string) => {
@@ -238,6 +267,67 @@ export default function Skills() {
                     {fileLoading === f.path && <span className="text-[11px] text-[var(--primary)]">读取中…</span>}
                   </div>
                 ))}
+              </div>
+
+              <div className="mt-4 rounded-lg border border-[var(--line)] p-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">执行检查</span>
+                  <button
+                    className="ml-auto inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:opacity-50"
+                    disabled={preflightLoading}
+                    onClick={() => runPreflight(detail.id)}
+                  >
+                    {preflightLoading ? '检查中…' : '预检'}
+                  </button>
+                </div>
+                {preflight && (
+                  <div className="mt-2 space-y-1 text-[12px] leading-relaxed">
+                    <div className="text-[var(--ink-2)]">
+                      入口：<span className="mono">{preflight.entry ?? '—'}</span> · input_mode=
+                      <span className="mono">{preflight.input_mode}</span> · timeout=
+                      <span className="mono">{preflight.timeout_seconds}s</span>
+                    </div>
+                    {preflight.ok && preflight.errors.length === 0 && (
+                      <div className="text-[var(--success)]">预检通过</div>
+                    )}
+                    {preflight.errors.map((e) => (
+                      <div key={e} className="text-[var(--danger)]">✕ {e}</div>
+                    ))}
+                    {preflight.warnings.map((w) => (
+                      <div key={w} className="text-[var(--warning)]">⚠ {w}</div>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3 flex items-center gap-2">
+                  <input
+                    className="h-8 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--ink)] outline-none"
+                    placeholder="试运行输入（传给脚本的自然语言/参数）"
+                    value={testInput}
+                    onChange={(e) => setTestInput(e.target.value)}
+                  />
+                  <button
+                    className="inline-flex h-8 flex-none items-center rounded-md bg-[var(--primary)] px-3 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                    disabled={testLoading}
+                    onClick={() => runTest(detail.id)}
+                  >
+                    {testLoading ? '执行中…' : '试运行'}
+                  </button>
+                </div>
+                {testResult && (
+                  <pre
+                    className={`mono mt-2 max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded-md border p-2 text-[11px] leading-relaxed ${
+                      testResult.status === 'ok' || testResult.status === 'requires_llm'
+                        ? 'border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)]'
+                        : 'border-[#F3C2C2] bg-[#FEF2F2] text-[var(--danger)]'
+                    }`}
+                  >
+                    {testResult.status === 'ok'
+                      ? testResult.output || '（空输出）'
+                      : testResult.status === 'requires_llm'
+                        ? `文本型技能（LLM 模式）：将在运行时按 SKILL.md 指令执行。\n\n${testResult.instructions ?? ''}`
+                        : `${testResult.error_code ? `[${testResult.error_code}] ` : ''}${testResult.error || '执行失败'}`}
+                  </pre>
+                )}
               </div>
 
               <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] text-[var(--muted)]">
