@@ -17,6 +17,7 @@ from app.repository.agent_definition_repository import (
 )
 from app.repository.journey_layout_repository import JourneyLayoutRepository
 from app.repository.session_message_repository import SessionMessageRepository
+from app.repository.diagnosis_repository import SessionDiagnosisRepository
 from app.repository.skill_repository import SkillRepository
 from app.repository.user_session_repository import UserSessionRepository
 
@@ -25,6 +26,7 @@ __all__ = [
     "JourneyLayoutRepository",
     "UserSessionRepository",
     "SessionMessageRepository",
+    "SessionDiagnosisRepository",
     "SkillRepository",
     "STATUS_DRAFT",
     "STATUS_PUBLISHED",

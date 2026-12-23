@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 把项目 .env 也装载进 os.environ（供技能执行子进程按 required_env_vars 注入，如
@@ -75,6 +76,16 @@ class Settings(BaseSettings):
     minio_secret_key: str = "infini_rag_flow"
     minio_secure: bool = False
     minio_skills_bucket: str = "parlant-skills"
+
+    # 会话诊断（AI 诊断，独立于对话/评估模型；未配置时诊断任务 failed 并给出明确原因）
+    diagnosis_llm_model: str = Field(
+        default="", validation_alias=AliasChoices("DIAGNOSIS_LLM_MODEL_NAME", "DIAGNOSIS_LLM_MODEL")
+    )
+    diagnosis_llm_base_url: str = ""
+    diagnosis_llm_api_key: str = ""
+    diagnosis_timeout_seconds: float = 180.0
+    diagnosis_max_turns: int = 50
+    diagnosis_max_tokens: int = 8000
 
 
 @lru_cache

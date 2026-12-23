@@ -38,11 +38,13 @@ from app.repository import (
     AgentDefinitionRepository,
     JourneyLayoutRepository,
     SessionMessageRepository,
+    SessionDiagnosisRepository,
     SkillRepository,
     UserSessionRepository,
 )
 from app.routers import (
     agents_router,
+    diagnosis_router,
     auth_router,
     customers_router,
     handoff_router,
@@ -59,7 +61,7 @@ from app.routers import (
 )
 from app.repository.widget_deployment_repository import WidgetDeploymentRepository
 from app.routers.widget import widget_admin_router, widget_public_router
-from app.services import AgentDefinitionService, SessionService, SkillService
+from app.services import AgentDefinitionService, DiagnosisService, SessionService, SkillService
 
 
 @asynccontextmanager
@@ -83,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await widget_repo.ensure_indexes()
     skill_repo = SkillRepository(mysql)
     await skill_repo.ensure_schema()
+    diagnosis_repo = SessionDiagnosisRepository(mysql)
+    await diagnosis_repo.ensure_schema()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -127,8 +131,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
+    diagnosis_service = DiagnosisService(
+        diagnosis_repo,
+        session_repo,
+        message_repo,
+        agent_repo,
+        langfuse_client,
+        settings,
+        skill_service=skill_service,
+    )
+    await diagnosis_service.recover_interrupted()
+
     app.state.skill_repository = skill_repo
     app.state.skill_service = skill_service
+    app.state.diagnosis_repository = diagnosis_repo
+    app.state.diagnosis_service = diagnosis_service
     yield
     await mongo.close()
     await mysql.close()
@@ -170,6 +187,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_router)
     app.include_router(tools_router)
     app.include_router(skills_router)
+    app.include_router(diagnosis_router)
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
     app.include_router(internal_skills_router)

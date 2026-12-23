@@ -9,5 +9,14 @@
 from app.services.agents import AgentDefinitionService, PublishError
 from app.services.sessions import SessionService
 from app.services.skills import SkillError, SkillService
+from app.services.diagnosis import DiagnosisError, DiagnosisService
 
-__all__ = ["AgentDefinitionService", "PublishError", "SessionService", "SkillError", "SkillService"]
+__all__ = [
+    "AgentDefinitionService",
+    "DiagnosisError",
+    "DiagnosisService",
+    "PublishError",
+    "SessionService",
+    "SkillError",
+    "SkillService",
+]

@@ -440,3 +440,78 @@ export const skillsApi = {
     URL.revokeObjectURL(url)
   },
 }
+
+// ---------- 会话诊断（异步任务） ----------
+export interface DiagnosisIssue {
+  type: string
+  severity: 'error' | 'warning' | 'info' | string
+  title: string
+  detail: string
+  evidence: string[]
+  suggestion?: string
+}
+
+export interface DiagnosisTurn {
+  turn_index: number
+  request_id?: string | null
+  trace_id?: string | null
+  user_message?: string
+  assistant_messages?: { message_id?: string | null; content: string }[]
+  verdict: 'ok' | 'issue' | 'unknown' | string
+  issues: DiagnosisIssue[]
+  evidence?: {
+    matched_guidelines?: string[]
+    tools?: { name: string; input?: string; output?: string }[]
+    retrievers?: { name: string; hit_count?: number }[]
+    prompt_max_chars?: number
+  }
+}
+
+export interface DiagnosisResult {
+  summary: string
+  overall: { verdict: string; issue_count: number; error_count: number }
+  turns: DiagnosisTurn[]
+  truncated_turns?: boolean
+  sop_source?: string
+  model?: string
+}
+
+export interface DiagnosisRecord {
+  id: string
+  session_id: string
+  agent_id: string
+  agent_version?: string | null
+  agent_status?: string
+  definition_hash?: string
+  turn_count?: number
+  message_count?: number
+  last_message_offset?: number | null
+  status: 'pending' | 'running' | 'completed' | 'failed' | string
+  progress?: { stage?: string; turn?: number; total_turns?: number }
+  model?: string
+  result?: DiagnosisResult | null
+  error?: string | null
+  requested_by?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  created_at?: string
+  updated_at?: string
+  // latest 接口附带的版本/新鲜度标记
+  is_draft?: boolean
+  is_current_version?: boolean | null
+  current_definition_hash?: string | null
+  has_new_messages?: boolean
+  current_message_count?: number
+}
+
+export const diagnosisApi = {
+  latest: (sessionId: string) =>
+    request<{ diagnosis: DiagnosisRecord | null }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/diagnosis/latest`,
+    ),
+  start: (sessionId: string) =>
+    request<{ diagnosis: DiagnosisRecord; reused?: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/diagnosis`,
+      { method: 'POST' },
+    ),
+}

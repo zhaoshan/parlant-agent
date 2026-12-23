@@ -8,6 +8,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { sessionsApi, tracesApi } from '../api/client'
 import type { SessionLedgerRow, SessionMessage, TraceObservation } from '../api/types'
 import { TraceIcon } from '../components/Icons'
+import DiagnosisPanel from '../components/DiagnosisPanel'
 import { useApp } from '../store/app'
 import { agentInitial } from '../utils/agent'
 
@@ -322,6 +323,7 @@ export default function Observability() {
                     <span className={`text-[12px] ${active.valid ? 'text-[var(--success)]' : 'text-[var(--muted)]'}`}>
                       {active.valid ? '● 进行中' : `● ${active.invalid_reason === 'timeout' ? '超时结束' : '正常结束'}`}
                     </span>
+                    <DiagnosisPanel key={active.session_id} sessionId={active.session_id} />
                     <span className="ml-auto text-[12px] text-[var(--muted)]">{msgs.length} 条消息 · {groupRounds(msgs).length} 轮</span>
                   </div>
                   <div className="flex-1 overflow-y-auto px-8 pb-6 pt-4">
