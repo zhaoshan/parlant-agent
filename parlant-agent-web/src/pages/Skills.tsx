@@ -185,6 +185,9 @@ export default function Skills() {
                   >
                     {s.is_preset ? '预置' : SOURCE_LABEL[s.source] ?? s.source}
                   </span>
+                  {s.scope === 'system' && (
+                    <span className="flex-none rounded bg-[#1E293B] px-1.5 py-0.5 text-[11px] font-medium text-white">系统级</span>
+                  )}
                 </div>
                 <div className="line-clamp-2 min-h-[34px] text-[13px] leading-relaxed text-[var(--ink-2)]">
                   {s.description || '（无描述）'}
@@ -226,6 +229,9 @@ export default function Skills() {
                 {detail.is_preset ? '预置' : SOURCE_LABEL[detail.source] ?? detail.source}
               </span>
               {detail.category && <span className="rounded bg-[var(--primary-weak)] px-1.5 py-0.5 text-[11px] text-[var(--primary)]">{detail.category}</span>}
+              {detail.scope === 'system' && (
+                <span className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[11px] font-medium text-white">系统级 · 不供 Agent 工具调用</span>
+              )}
               <button className="ml-auto grid h-8 w-8 cursor-pointer place-items-center rounded-md text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]" onClick={() => setDetail(null)}>
                 ✕
               </button>

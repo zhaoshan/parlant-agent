@@ -28,11 +28,23 @@ import uuid
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from app.boundary.minio_client import MinioClient
-from app.models.skill import SOURCE_MANUAL, SOURCE_PRESET, SOURCE_ZIP
+from app.models.skill import (
+    SCOPE_AGENT,
+    SCOPE_SYSTEM,
+    SCOPES,
+    SOURCE_MANUAL,
+    SOURCE_PRESET,
+    SOURCE_ZIP,
+)
 from app.repository.skill_repository import SkillRepository
+from app.services.skill_contract import (
+    ContractError,
+    resolve_output_contract,
+    run_contract_samples,
+)
 
 # zip 安全上限
 MAX_ZIP_BYTES = 10 * 1024 * 1024  # 上传 zip 原始大小
@@ -43,7 +55,10 @@ MAX_FILES = 200
 INVOKE_TIMEOUT_SECONDS = 30.0
 LLM_INVOKE_TIMEOUT_SECONDS = 60.0
 MAX_INVOKE_TIMEOUT_SECONDS = 300.0
-MAX_OUTPUT_CHARS = 8000
+# 采集层抓取上限：JSON 结构化输出需要更高上限（先解析/结构截断，再交给 runtime 过滤/融合）
+MAX_JSON_OUTPUT_CHARS = 256 * 1024
+MAX_TEXT_OUTPUT_CHARS = 32 * 1024
+MAX_OUTPUT_CHARS = MAX_TEXT_OUTPUT_CHARS
 INPUT_MODES = ("argv", "stdin")
 
 # 结构化错误码（LLM/调用方可判别；与 detail 文案并存）
@@ -52,6 +67,7 @@ ERR_DISABLED = "SKILL_DISABLED"
 ERR_INVALID_REQUEST = "SKILL_INVALID_REQUEST"
 ERR_NO_ENTRY = "SKILL_NO_ENTRY"
 ERR_NO_INSTRUCTIONS = "SKILL_NO_INSTRUCTIONS"
+ERR_NOT_AGENT_ACCESSIBLE = "SKILL_NOT_AGENT_ACCESSIBLE"
 ERR_INVALID_SPEC = "SKILL_INVALID_SPEC"
 ERR_MISSING_ENV = "SKILL_MISSING_ENV"
 ERR_STORAGE_UNAVAILABLE = "SKILL_STORAGE_UNAVAILABLE"
@@ -65,7 +81,7 @@ WARN_EMPTY_OUTPUT = "SKILL_EMPTY_OUTPUT"
 WARN_OUTPUT_TRUNCATED = "SKILL_OUTPUT_TRUNCATED"
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.S)
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
 
 _EXTRA_CONTENT_TYPES = {
     ".md": "text/markdown",
@@ -111,7 +127,7 @@ def parse_skill_md(text: str) -> tuple[dict[str, Any], str]:
 
     try:
         fm = yaml.safe_load(m.group(1))
-    except Exception as exc:  # noqa: BLE001 - yaml.YAMLError
+    except Exception as exc:
         raise SkillError(422, f"SKILL.md frontmatter 不是合法 YAML：{exc}") from exc
     if fm is None:
         fm = {}
@@ -188,28 +204,113 @@ def _normalize_skill_md_key(files: dict[str, bytes]) -> str:
     return "SKILL.md"
 
 
-def _compact_and_truncate(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> tuple[str, bool]:
-    """压缩 JSON（去缩进/空白省 token）并截断到 max_chars；返回 (text, truncated)。
+def _truncate_json_structurally(obj: Any, max_chars: int) -> tuple[str, bool]:
+    """JSON 超长时结构化截断：优先截断记录数组并保留合法 JSON 信封（不换成 preview 文本）。
 
-    - JSON 超长：返回合法 JSON `{"_truncated":true,"preview":"..."}`（避免截断成非法 JSON）
-    - 非 JSON 超长：截断并追加 `…(truncated)` 后缀
+    找不到可截断的数组时退回 ``{"_truncated": true, "preview": ...}``（旧行为，保持合法 JSON）。
+    """
+    import copy
+
+    def _dump(v: Any) -> str:
+        return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+
+    # 找记录数组：优先常见包装键，其次任意 dict 列表
+    priority = ("results", "items", "records", "rows", "data", "list", "chunks")
+    best_path: list[Any] | None = None
+    best_score: tuple[int, int] = (-1, -1)  # (priority_better, length)
+    queue: list[tuple[Any, list[Any], int]] = [(obj, [], 0)]
+    while queue:
+        cur, path, depth = queue.pop(0)
+        if depth > 8:
+            continue
+        if isinstance(cur, list):
+            if cur and all(isinstance(x, dict) for x in cur):
+                prio = 1 if not path else 0
+                score = (prio, len(cur))
+                if score > best_score:
+                    best_score, best_path = score, path
+            continue
+        if isinstance(cur, dict):
+            for key, val in cur.items():
+                if isinstance(val, list) and val and all(isinstance(x, dict) for x in val):
+                    prio = 2 if key in priority else 0
+                    score = (prio, len(val))
+                    if score > best_score:
+                        best_score, best_path = score, path + [key]
+                elif isinstance(val, dict) or isinstance(val, list) and depth < 8:
+                    queue.append((val, path + [key], depth + 1))
+            # 也检查根/中间 dict 本身的列表键已在上面覆盖；顶层 list 情况单独处理
+            continue
+        if isinstance(cur, list):
+            for idx, val in enumerate(cur):
+                if isinstance(val, dict):
+                    queue.append((val, path + [idx], depth + 1))
+
+    if best_path is not None:
+        target: Any = obj
+        for seg in best_path:
+            target = target[seg]
+        target = cast("list[Any]", target)
+
+        def _build(n: int) -> Any:
+            arr = copy.deepcopy(target[:n])
+            if not best_path:
+                return {
+                    "items": arr,
+                    "_truncated": True,
+                    "_omitted_count": len(target) - n,
+                }
+            root = copy.deepcopy(obj)
+            cur = root
+            for seg in best_path[:-1]:
+                cur = cur[seg]
+            cur[best_path[-1]] = arr
+            if isinstance(root, dict):
+                root["_truncated"] = True
+                root["_omitted_count"] = len(target) - n
+                return root
+            return {"items": root, "_truncated": True, "_omitted_count": len(target) - n}
+
+        lo, hi = 0, len(target)
+        best: Any = None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = _build(mid)
+            if len(_dump(cand)) <= max_chars:
+                best = cand
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best is not None:
+            return _dump(best), True
+
+    compact = _dump(obj)
+    wrapped = {"_truncated": True, "preview": compact[:max_chars]}
+    return _dump(wrapped), True
+
+
+def _compact_and_truncate(text: str, max_chars: int | None = None) -> tuple[str, bool]:
+    """压缩 JSON（去缩进/空白省 token）并按上限截断；返回 (text, truncated)。
+
+    - JSON 超长：结构化截断记录数组（保留信封 + `_truncated`/`_omitted_count`）；
+      无数组可截时退回合法 JSON `{"_truncated":true,"preview":"..."}`。
+    - 非 JSON 超长：截断并追加 `…(truncated)` 后缀。
+    - JSON 默认上限 256KB、文本 32KB；显式传 max_chars 时按 max_chars。
     """
     s = (text or "").strip()
+    parsed: Any = None
     is_json = False
     try:
-        s = json.dumps(json.loads(s), ensure_ascii=False, separators=(",", ":"))
+        parsed = json.loads(s)
+        s = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
         is_json = True
     except Exception:  # noqa: BLE001 - 非 JSON 输出原样处理
-        pass
-    if len(s) > max_chars:
+        parsed = None
+    limit = max_chars if max_chars is not None else (MAX_JSON_OUTPUT_CHARS if is_json else MAX_TEXT_OUTPUT_CHARS)
+    if len(s) > limit:
         if is_json:
-            wrapped = json.dumps(
-                {"_truncated": True, "preview": s[:max_chars]},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            return wrapped, True
-        return s[:max_chars] + "…(truncated)", True
+            return _truncate_json_structurally(parsed, limit)
+        return s[:limit] + "…(truncated)", True
     return s, False
 
 
@@ -357,6 +458,21 @@ def skill_preflight(
     if missing:
         warnings.append(f"缺少环境变量：{', '.join(missing)}（请配置到 server .env）")
 
+    # 输出契约校验 + 样本契约测试（AC-EVID-05 / AC-EVID-17）
+    output_contract: dict[str, Any] | None = None
+    contract_checks: list[dict[str, Any]] = []
+    try:
+        output_contract = resolve_output_contract(fm, files)
+    except ContractError as exc:
+        errors.append(f"[{ERR_INVALID_SPEC}] output_contract 非法：{exc}")
+    if output_contract is not None:
+        contract_checks = run_contract_samples(output_contract, fm, files)
+        for chk in contract_checks:
+            if not chk.get("ok"):
+                errors.append(
+                    f"[{ERR_INVALID_SPEC}] output_contract 样本校验失败（{chk.get('sample')}）：{chk.get('error')}"
+                )
+
     return {
         "ok": not errors,
         "errors": errors,
@@ -366,6 +482,8 @@ def skill_preflight(
         "input_mode": input_mode,
         "timeout_seconds": timeout_seconds,
         "scripts": scripts,
+        "output_contract": output_contract,
+        "contract_checks": contract_checks,
     }
 
 
@@ -432,12 +550,13 @@ class SkillService:
         q: str | None = None,
         category: str | None = None,
         source: str | None = None,
+        scope: str | None = None,
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
         rows = await self._repo.list(
-            q=q, category=category, source=source, status=status, limit=limit, offset=offset
+            q=q, category=category, source=source, scope=scope, status=status, limit=limit, offset=offset
         )
         return {"skills": rows, "count": len(rows)}
 
@@ -459,6 +578,20 @@ class SkillService:
         except Exception as exc:  # noqa: BLE001
             row["file_error"] = f"{type(exc).__name__}: {exc}"
         return row
+
+    async def get_system_skill_text(self, name: str) -> str | None:
+        """读取系统级技能的 SKILL.md 全文（供平台内部流程如会话诊断加载 SOP；不面向 Agent 工具）。"""
+        row = await self._repo.get_by_name(name)
+        if not row or row.get("scope") != SCOPE_SYSTEM:
+            return None
+        md_path = next(
+            (f["path"] for f in (row.get("files") or []) if f["path"].rsplit("/", 1)[-1].lower() == "skill.md"),
+            None,
+        )
+        if not md_path:
+            return None
+        raw = await self._get(self._key(row, md_path))
+        return raw.decode("utf-8", errors="replace")
 
     async def get_file(self, skill_id: str, path: str) -> dict[str, Any]:
         row = await self._repo.get(skill_id)
@@ -498,8 +631,11 @@ class SkillService:
         category: str = "",
         tags: list[str] | None = None,
         version: str = "1.0.0",
+        scope: str = SCOPE_AGENT,
         operator: str | None = None,
     ) -> dict[str, Any]:
+        if scope not in SCOPES:
+            raise SkillError(422, f"scope 只能是 agent / system（收到 {scope!r}）", ERR_INVALID_REQUEST)
         name = (name or "").strip()
         if not _NAME_RE.match(name):
             raise SkillError(422, "技能名称非法（字母/数字开头，字母数字 . _ - 共 1-64 字符）")
@@ -522,6 +658,7 @@ class SkillService:
                 "category": category,
                 "tags": tags or [],
                 "source": SOURCE_MANUAL,
+                "scope": scope,
                 "required_env_vars": [],
                 "frontmatter": {"name": name, "description": description},
                 "files": manifest,
@@ -544,9 +681,12 @@ class SkillService:
         tags: list[str] | None = None,
         overwrite: bool = False,
         source: str = SOURCE_ZIP,
+        scope: str = SCOPE_AGENT,
         preset: bool | None = None,
         operator: str | None = None,
     ) -> dict[str, Any]:
+        if scope not in SCOPES:
+            raise SkillError(422, f"scope 只能是 agent / system（收到 {scope!r}）", ERR_INVALID_REQUEST)
         files = extract_skill_zip(data)
         md_key = _normalize_skill_md_key(files)
         md_text = files[md_key].decode("utf-8", errors="replace")
@@ -602,11 +742,13 @@ class SkillService:
             "category": category or str(fm.get("category") or ""),
             "tags": tags or [],
             "source": source,
+            "scope": scope,
             "is_preset": bool(preset) if preset is not None else (source == "preset"),
             "owner": meta.get("ownerId"),
             "slug": meta.get("slug"),
             "required_env_vars": required_env_vars,
             "frontmatter": fm,
+            "output_contract": preflight.get("output_contract"),
             "files": manifest,
             "file_count": len(manifest),
             "total_size": sum(f["size"] for f in manifest),
@@ -681,6 +823,12 @@ class SkillService:
                 404,
                 f"技能不存在：{skill_name}（可用：{', '.join(names) or '无'}）",
                 ERR_NOT_FOUND,
+            )
+        if row.get("scope") == SCOPE_SYSTEM:
+            raise SkillError(
+                403,
+                f"技能「{row['name']}」为系统级技能，不允许 Agent 工具调用",
+                ERR_NOT_AGENT_ACCESSIBLE,
             )
         if row.get("status") != "active":
             raise SkillError(409, f"技能已停用：{row['name']}", ERR_DISABLED)
@@ -794,7 +942,7 @@ class SkillService:
             warnings.append(WARN_EMPTY_OUTPUT)
         if truncated:
             warnings.append(WARN_OUTPUT_TRUNCATED)
-        return {
+        result: dict[str, Any] = {
             "status": "ok",
             "skill": row["name"],
             "exit_code": 0,
@@ -803,6 +951,9 @@ class SkillService:
             "output_empty": output_empty,
             "warnings": warnings,
         }
+        if row.get("output_contract"):
+            result["output_contract"] = row["output_contract"]
+        return result
 
     async def _build_llm_plan(
         self, row: dict[str, Any], input_text: str, spec: dict[str, Any]
@@ -822,7 +973,7 @@ class SkillService:
         md_text = (await self._get(self._key(row, md_path))).decode("utf-8", errors="replace")
         _fm, body = parse_skill_md(md_text)
         instructions = body.strip() or md_text.strip()
-        return {
+        plan: dict[str, Any] = {
             "status": "requires_llm",
             "mode": "llm",
             "skill": row["name"],
@@ -830,17 +981,24 @@ class SkillService:
             "input": input_text,
             "timeout_seconds": spec["timeout_seconds"],
         }
+        if row.get("output_contract"):
+            plan["output_contract"] = row["output_contract"]
+        return plan
 
     async def preflight(self, skill_id: str) -> dict[str, Any]:
         """对已存技能做预检（下载 .py 文件做语法检查 + 执行契约/环境变量校验）。"""
         row = await self._repo.get(skill_id)
         if not row:
             raise SkillError(404, f"技能不存在：{skill_id}", ERR_NOT_FOUND)
-        py_files: dict[str, bytes] = {}
+        files: dict[str, bytes] = {}
         for f in row.get("files") or []:
-            if f["path"].endswith(".py"):
-                py_files[f["path"]] = await self._get(self._key(row, f["path"]))
-        result = skill_preflight(py_files, row.get("frontmatter") or {}, env=os.environ)
+            path = f["path"]
+            if (
+                path.endswith((".py", ".json", ".txt"))
+                or path.startswith("samples/")
+            ):
+                files[path] = await self._get(self._key(row, path))
+        result = skill_preflight(files, row.get("frontmatter") or {}, env=os.environ)
         result["skill"] = row["name"]
         result["skill_id"] = row["id"]
         result["status"] = row.get("status")

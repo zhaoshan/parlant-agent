@@ -7,24 +7,24 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import cast, delete, func, or_, select, String, text, update
+from sqlalchemy import String, cast, delete, func, or_, select, text, update
 
 from app.databases import MySqlConnection
 from app.models.chat_session import Base
 from app.models.skill import Skill
 
 SKILL_COLUMNS = (
-    "id", "name", "description", "version", "category", "tags", "source", "is_preset", "owner", "slug",
-    "required_env_vars", "frontmatter", "files", "file_count", "total_size", "storage_prefix",
+    "id", "name", "description", "version", "category", "tags", "source", "scope", "is_preset", "owner", "slug",
+    "required_env_vars", "frontmatter", "output_contract", "files", "file_count", "total_size", "storage_prefix",
     "status", "created_by", "updated_by", "created_at", "updated_at",
 )
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)  # MySQL DATETIME 存 naive UTC
+    return datetime.now(UTC).replace(tzinfo=None)  # MySQL DATETIME 存 naive UTC
 
 
 def _row_to_dict(row: Skill) -> dict[str, Any]:
@@ -36,11 +36,13 @@ def _row_to_dict(row: Skill) -> dict[str, Any]:
         "category": row.category,
         "tags": row.tags or [],
         "source": row.source,
+        "scope": getattr(row, "scope", None) or "agent",
         "is_preset": bool(row.is_preset),
         "owner": row.owner,
         "slug": row.slug,
         "required_env_vars": row.required_env_vars or [],
         "frontmatter": row.frontmatter or {},
+        "output_contract": getattr(row, "output_contract", None),
         "files": row.files or [],
         "file_count": row.file_count,
         "total_size": row.total_size,
@@ -77,6 +79,14 @@ class SkillRepository:
                 await conn.execute(
                     text("ALTER TABLE skills ADD COLUMN is_preset TINYINT(1) NOT NULL DEFAULT 0")
                 )
+            if "scope" not in cols:
+                await conn.execute(
+                    text("ALTER TABLE skills ADD COLUMN scope VARCHAR(16) NOT NULL DEFAULT 'agent'")
+                )
+            if "output_contract" not in cols:
+                await conn.execute(
+                    text("ALTER TABLE skills ADD COLUMN output_contract JSON NULL")
+                )
 
     # ------------------------------------------------------------ 写
     async def create(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -89,11 +99,13 @@ class SkillRepository:
             category=data.get("category", ""),
             tags=data.get("tags") or [],
             source=data.get("source", "manual"),
+            scope=data.get("scope", "agent"),
             is_preset=bool(data.get("is_preset", False)),
             owner=data.get("owner"),
             slug=data.get("slug"),
             required_env_vars=data.get("required_env_vars") or [],
             frontmatter=data.get("frontmatter") or {},
+            output_contract=data.get("output_contract"),
             files=data.get("files") or [],
             file_count=data.get("file_count", 0),
             total_size=data.get("total_size", 0),
@@ -114,8 +126,8 @@ class SkillRepository:
         """覆盖已有技能的内容/元数据（zip 重新导入 / 覆盖更新用）。"""
         values: dict[str, Any] = {"updated_at": _utcnow()}
         for key in (
-            "description", "version", "category", "tags", "source", "is_preset", "owner", "slug",
-            "required_env_vars", "frontmatter", "files", "file_count", "total_size",
+            "description", "version", "category", "tags", "source", "scope", "is_preset", "owner", "slug",
+            "required_env_vars", "frontmatter", "output_contract", "files", "file_count", "total_size",
             "storage_prefix", "status", "updated_by",
         ):
             if key in data:
@@ -171,6 +183,7 @@ class SkillRepository:
         q: str | None = None,
         category: str | None = None,
         source: str | None = None,
+        scope: str | None = None,
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
@@ -190,6 +203,8 @@ class SkillRepository:
             stmt = stmt.where(Skill.category == category)
         if source:
             stmt = stmt.where(Skill.source == source)
+        if scope:
+            stmt = stmt.where(Skill.scope == scope)
         if status:
             stmt = stmt.where(Skill.status == status)
         stmt = stmt.order_by(Skill.updated_at.desc(), Skill.name.asc()).offset(offset).limit(limit)

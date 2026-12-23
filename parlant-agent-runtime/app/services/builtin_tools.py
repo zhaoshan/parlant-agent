@@ -260,12 +260,16 @@ async def _resolve_skill_plan_result(data: dict[str, Any], skill: str, input_tex
         from app.services import skill_runner
 
         plan_input = data.get("input")
-        return await skill_runner.run_llm_skill(
+        result = await skill_runner.run_llm_skill(
             str(data.get("skill") or skill),
             str(data.get("instructions") or ""),
             str(plan_input if plan_input is not None else input_text),
             float(data.get("timeout_seconds") or skill_runner.DEFAULT_TIMEOUT_SECONDS),
         )
+        contract = data.get("output_contract")
+        if isinstance(result, dict) and isinstance(contract, dict):
+            result = {**result, "output_contract": contract}
+        return result
     return data
 
 

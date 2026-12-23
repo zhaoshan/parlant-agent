@@ -222,6 +222,8 @@ export interface Skill {
   tags: string[]
   /** preset=平台预置 / manual=手动创建 / zip=zip 导入 */
   source: 'preset' | 'manual' | 'zip' | string
+  /** 作用域：agent=Agent 级（可被 invoke_skill 调用）/ system=系统级（仅平台内部） */
+  scope?: 'agent' | 'system' | string
   /** 是否系统预置（预置技能不允许界面修改/删除，后端也拦截） */
   is_preset?: boolean
   owner?: string | null

@@ -33,6 +33,7 @@ class SkillCreateBody(BaseModel):
     category: str = Field(default="", description="分类（如 金融数据）")
     tags: list[str] = Field(default_factory=list)
     version: str = Field(default="1.0.0")
+    scope: str = Field(default="agent", description="技能作用域：agent（可被 Agent 工具调用）/ system（系统级，仅平台内部）")
 
 
 class SkillUpdateBody(BaseModel):
@@ -48,6 +49,7 @@ async def list_skills(
     q: str | None = None,
     category: str | None = None,
     source: str | None = None,
+    scope: str | None = None,
     status: str | None = None,
     limit: int = 100,
     offset: int = 0,
@@ -55,7 +57,7 @@ async def list_skills(
 ) -> dict[str, Any]:
     """技能列表（MySQL 元数据；关键词匹配 name/description/category/tags）。"""
     return await _svc(request).list(
-        q=q, category=category, source=source, status=status, limit=limit, offset=offset
+        q=q, category=category, source=source, scope=scope, status=status, limit=limit, offset=offset
     )
 
 
@@ -74,6 +76,7 @@ async def create_skill(
             category=body.category,
             tags=body.tags,
             version=body.version,
+            scope=body.scope,
             operator=ctx.user_id,
         )
     except SkillError as exc:

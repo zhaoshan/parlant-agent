@@ -101,4 +101,13 @@ describe('Skills detail preflight & test run', () => {
     expect(await screen.findByText(/文本型技能（LLM 模式）/)).toBeInTheDocument()
     expect(screen.getByText(/1\. 先分析/)).toBeInTheDocument()
   })
+
+  it('shows system scope badge__AC_SCOPE_06', async () => {
+    mocks.list.mockResolvedValueOnce({
+      skills: [{ ...skill, scope: 'system' }, skill],
+      count: 2,
+    })
+    render(<Skills />)
+    expect(await screen.findByText('系统级')).toBeInTheDocument()
+  })
 })

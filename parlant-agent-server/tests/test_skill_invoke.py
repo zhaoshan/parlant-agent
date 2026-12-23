@@ -310,7 +310,7 @@ async def test_empty_output_and_truncation_warnings__AC_SKILLEXEC_07() -> None:
     assert res["truncated"] is False
     assert WARN_EMPTY_OUTPUT in res["warnings"]
 
-    await svc.import_zip(_skill_zip("loud_skill", 'print("x" * 9000)\n'))
+    await svc.import_zip(_skill_zip("loud_skill", 'print("x" * 33000)\n'))
     res2 = await svc.invoke("loud_skill", "x")
     assert res2["status"] == "ok"
     assert res2["truncated"] is True

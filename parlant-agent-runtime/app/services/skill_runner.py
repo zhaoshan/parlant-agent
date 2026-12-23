@@ -24,7 +24,7 @@ from opentelemetry import trace
 
 logger = structlog.get_logger()
 
-MAX_SKILL_OUTPUT_CHARS = 8000
+MAX_SKILL_OUTPUT_CHARS = 32 * 1024
 DEFAULT_TIMEOUT_SECONDS = 60.0
 MAX_TOKENS = 2000
 

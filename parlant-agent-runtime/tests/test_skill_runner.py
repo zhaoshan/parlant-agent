@@ -67,7 +67,7 @@ async def test_run_llm_skill_ok_empty_and_truncation__AC_SKILLEXEC_14(
 
     # 超长输出 → 截断 + 告警
     async def long_acompletion(**_kwargs):
-        return _resp("x" * 9000)
+        return _resp("x" * 33000)
 
     monkeypatch.setattr(skill_runner, "_acompletion", long_acompletion)
     res_long = await skill_runner.run_llm_skill("s", "i", "q")
