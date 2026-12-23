@@ -103,8 +103,31 @@ export interface MembershipInfo {
 }
 
 // ---------- Agent ----------
+export interface AuditIssue {
+  code: string
+  severity: 'error' | 'warning' | 'info'
+  entity_type: string
+  entity_id: string | null
+  path: string
+  message: string
+  suggestion?: string
+}
+
+export interface AuditResult {
+  ok: boolean
+  summary: { errors: number; warnings: number; infos: number }
+  issues: AuditIssue[]
+}
+
 export const agentsApi = {
   list: () => request<{ agents: AgentInfo[] }>('/api/agents').then((r) => r.agents),
+  /** Agent 定义静态审计（确定性规则，无 LLM）；definition 可传当前未保存定义 */
+  audit: (id: string, definition?: unknown) =>
+    request<AuditResult>(`/api/agents/${encodeURIComponent(id)}/audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(definition ? { definition } : {}),
+    }),
   detail: (id: string, version?: string) => {
     const q = version ? `?version=${encodeURIComponent(version)}` : ''
     return request<AgentDetail>(`/api/agents/${id}${q}`)

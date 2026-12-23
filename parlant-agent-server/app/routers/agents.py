@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from httpx import HTTPStatusError
+from pydantic import BaseModel
 
 from app.authz import (
     AGENT_BUILD,
@@ -17,6 +18,7 @@ from app.authz import (
 )
 from app.models import JourneyLayoutSave, PublishBody, RollbackBody
 from app.services import PublishError
+from app.services.definition_audit import audit_definition
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -44,6 +46,35 @@ async def create_agent(
         return await _svc(request).save(data, created_by=ctx.user_id, strict=strict)
     except ValueError as exc:
         raise HTTPException(status_code=409 if strict else 422, detail=str(exc)) from exc
+
+
+class AgentAuditBody(BaseModel):
+    definition: dict[str, Any] | None = None
+    version: str | None = None
+
+
+@router.post("/{agent_id}/audit")
+async def audit_agent(
+    agent_id: str,
+    request: Request,
+    body: AgentAuditBody | None = None,
+    ctx: AuthorizationContext = Depends(require(AGENT_READ)),
+) -> dict[str, Any]:
+    """Agent 定义静态审计（确定性规则，无 LLM）：默认审计草稿，可审计已发布版本或传入未保存定义。"""
+    definition = body.definition if body else None
+    if definition is None:
+        svc = _svc(request)
+        doc = None
+        if body and body.version:
+            doc = await svc.get(agent_id, body.version)
+        if not doc:
+            doc = await svc.get(agent_id, "draft")
+        if not doc:
+            doc = await svc.get(agent_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail=f"agent '{agent_id}' 不存在")
+        definition = doc["definition"]
+    return audit_definition(definition)
 
 
 @router.get("/{agent_id}/eval-status")

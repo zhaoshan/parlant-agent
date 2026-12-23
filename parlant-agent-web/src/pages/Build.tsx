@@ -11,6 +11,7 @@ import Journey from './build/Journey'
 import { Canned, Glossary, Retrievers, Tools, Variables } from './build/TableModules'
 import { Observations, Relationships } from './build/Advanced'
 import { DiffList } from '../components/DiffList'
+import AuditResultModal from '../components/AuditResultModal'
 import { diffDefinitions, type DefinitionDiff } from '../utils/diff'
 import { agentInitial } from '../utils/agent'
 
@@ -49,6 +50,36 @@ export default function Build() {
   const [publishLoading, setPublishLoading] = useState(false)
   const [publishDiff, setPublishDiff] = useState<DefinitionDiff | null>(null)
   const [publishVersion, setPublishVersion] = useState<string | null>(null)
+  // 配置审计（确定性静态规则）
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditResult, setAuditResult] = useState<Awaited<ReturnType<typeof agentsApi.audit>> | null>(null)
+
+  const runAudit = async () => {
+    if (!currentAgent) return
+    setAuditOpen(true)
+    setAuditLoading(true)
+    setAuditResult(null)
+    try {
+      const res = await agentsApi.audit(currentAgent.agent_id, definition ?? undefined)
+      setAuditResult(res)
+    } catch (e) {
+      setAuditResult({
+        ok: false,
+        summary: { errors: 1, warnings: 0, infos: 0 },
+        issues: [{
+          code: 'AUDIT_FAILED',
+          severity: 'error',
+          entity_type: 'agent',
+          entity_id: currentAgent.agent_id,
+          path: '$',
+          message: e instanceof Error ? e.message : '审计请求失败',
+        }],
+      })
+    } finally {
+      setAuditLoading(false)
+    }
+  }
 
   useEffect(() => {
     // 刷新后 agents 列表未返回前 currentAgent 暂为 null——等待恢复，勿误跳首页
@@ -166,6 +197,7 @@ export default function Build() {
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={runAudit}>配置审计</button>
           <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={exportJson}>导出 JSON</button>
           <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/build/versions')}>版本历史</button>
           <button className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[13px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => navigate('/simulate')}>试跑</button>
@@ -221,6 +253,9 @@ export default function Build() {
           {module === 'observations' && <Observations />}
         </div>
       </div>
+
+      {/* 配置审计结果 */}
+      <AuditResultModal open={auditOpen} loading={auditLoading} result={auditResult} onClose={() => setAuditOpen(false)} />
 
       {/* 发布确认弹窗 */}
       {publishOpen && (
