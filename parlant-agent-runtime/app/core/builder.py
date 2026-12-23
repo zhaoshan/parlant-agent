@@ -25,7 +25,6 @@ from parlant.core.relationships import (
 
 from app.models.definition import AgentDefinition, GuidelineDef, JourneyDef
 from app.services.builtin_tools import (
-    BUILTIN_TOOLS,
     resolve_tool,
     set_agent_tool_configs,
     set_runtime_services,
@@ -374,7 +373,7 @@ class AgentBuilder:
                 skipped += 1
                 logger.warning(
                     f"关系引用无法解析，已跳过：{rel.source} → {rel.target} [{rel.kind}]"
-                    "（source/target 需为指南 id / 旅程 id / 内置工具名）"
+                    "（source/target 需为指南/观察 id、旅程 id 或已定义工具名）"
                 )
                 continue
             if kind is None:
@@ -402,7 +401,11 @@ class AgentBuilder:
         journey_ids: set[str],
         suffix: str,
     ) -> RelationshipEntity | None:
-        """把定义层引用字符串解析为引擎关系实体（GUIDELINE / TAG_ALL / TOOL）；无法识别返回 None。"""
+        """把定义层引用字符串解析为引擎关系实体（GUIDELINE / TAG_ALL / TOOL）；无法识别返回 None。
+
+        ref 合法范围：指南/观察 id（GUIDELINE，观察与指南同命名空间）、旅程 id（TAG_ALL 旅程标签）、
+        工具名/id（TOOL，含内置工具与 remote 自定义 HTTP 工具——经 resolve_tool 统一解析）。
+        """
         if not ref:
             return None
         if ref in guideline_ids:
@@ -415,9 +418,11 @@ class AgentBuilder:
                 id=_Tag.for_journey_id(p.JourneyId(f"{ref}{suffix}")).id,
                 kind=RelationshipEntityKind.TAG_ALL,
             )
-        if ref in BUILTIN_TOOLS:
-            return RelationshipEntity(
-                id=_tool_ref_to_id(resolve_tool(ref)),
-                kind=RelationshipEntityKind.TOOL,
-            )
-        return None
+        try:
+            tool_ref = resolve_tool(ref)
+        except KeyError:
+            return None
+        return RelationshipEntity(
+            id=_tool_ref_to_id(tool_ref),
+            kind=RelationshipEntityKind.TOOL,
+        )
