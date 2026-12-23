@@ -17,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _APP_DIR = Path(__file__).resolve().parent
@@ -69,6 +70,10 @@ class Settings(BaseSettings):
     langfuse_base_url: str | None = None
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
+
+    # 工具结果回传上限（KB）：Parlant PluginClient 默认 16KB；runtime 技能 JSON 输出上限 256KB，
+    # 需调高覆盖（runtime install_runtime_patches 会在 p.Server 装配前写入 SDK 模块常量）。
+    parlant_tool_result_max_payload_kb: int = Field(default=512, ge=16, le=4096)
 
     # 评估模型护栏（2026-11 评估管线加固）：on=评估缓存 miss 且当前 LITELLM_PROVIDER_MODEL_NAME
     # 不在验证名单（env EVAL_PROVEN_MODEL_MARKERS，逗号分隔，缺省 SiliconFlow DeepSeek-V4-Flash）时

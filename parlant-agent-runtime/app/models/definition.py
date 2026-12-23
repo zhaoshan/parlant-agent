@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -183,6 +182,91 @@ class Journeys(_Base):
     journeys: list[JourneyDef] = Field(default_factory=list)
 
 
+
+# ---------------------------------------------------------------- evidence fusion (docs/specs/evidence-fusion.md)
+class EvidenceWeights(_Base):
+    alpha: float = 0.4
+    beta: float = 0.5
+    gamma: float = 0.1
+    delta: float = 0.0
+
+    @field_validator("alpha", "beta", "gamma", "delta")
+    @classmethod
+    def _non_negative(cls, v: float) -> float:
+        if v < 0:
+            raise ValueError("证据融合权重必须 >= 0")
+        return v
+
+
+class EvidenceFusionConfig(_Base):
+    """证据归一化 / rerank / 融合配置（定义层可选覆盖；缺省走 env/默认值）。"""
+
+    enabled: bool = True
+    min_final_score: float = 0.45
+    top_k: int = 6
+    weights: EvidenceWeights = Field(default_factory=EvidenceWeights)
+    use_embedding: bool = True
+    use_llm_judge: bool = False
+    use_llm_rerank: bool = False
+    conflict_tolerance: float = 0.005
+    max_items: int = 30
+    max_item_chars: int = 600
+    max_prompt_chars: int = 12000
+    llm_timeout_seconds: float = 8.0
+
+    @field_validator("min_final_score", "conflict_tolerance")
+    @classmethod
+    def _unit_range(cls, v: float, info: Any) -> float:
+        lo = 0.0
+        hi = 1.0 if info.field_name == "min_final_score" else 0.2
+        if not (lo <= v <= hi):
+            raise ValueError(f"{info.field_name} 必须在 [{lo}, {hi}] 内")
+        return v
+
+    @field_validator("top_k")
+    @classmethod
+    def _top_k(cls, v: int) -> int:
+        if not (1 <= v <= 20):
+            raise ValueError("top_k 必须在 [1, 20] 内")
+        return v
+
+    @field_validator("max_items")
+    @classmethod
+    def _max_items(cls, v: int) -> int:
+        if not (1 <= v <= 100):
+            raise ValueError("max_items 必须在 [1, 100] 内")
+        return v
+
+    @field_validator("max_item_chars")
+    @classmethod
+    def _max_item_chars(cls, v: int) -> int:
+        if not (100 <= v <= 2000):
+            raise ValueError("max_item_chars 必须在 [100, 2000] 内")
+        return v
+
+    @field_validator("max_prompt_chars")
+    @classmethod
+    def _max_prompt_chars(cls, v: int) -> int:
+        if not (1000 <= v <= 50000):
+            raise ValueError("max_prompt_chars 必须在 [1000, 50000] 内")
+        return v
+
+    @field_validator("llm_timeout_seconds")
+    @classmethod
+    def _llm_timeout(cls, v: float) -> float:
+        if not (1.0 <= v <= 60.0):
+            raise ValueError("llm_timeout_seconds 必须在 [1, 60] 内")
+        return v
+
+    @field_validator("weights")
+    @classmethod
+    def _weights_sum(cls, v: EvidenceWeights) -> EvidenceWeights:
+        total = v.alpha + v.beta + v.gamma + v.delta
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"weights 之和必须为 1（当前 {total}）")
+        return v
+
+
 # ---------------------------------------------------------------- tools / retrievers / misc
 class ToolDef(_Base):
     id: str
@@ -273,6 +357,8 @@ class AgentDefinition(_Base):
     retrievers: Retrievers = Field(default_factory=Retrievers)
     relationships: Relationships = Field(default_factory=Relationships)
     observations: Observations = Field(default_factory=Observations)
+    # 证据归一化/rerank/融合配置（可选；缺省继承平台/env 默认，兼容旧定义）
+    evidence_fusion: EvidenceFusionConfig | None = None
 
 
 def parse_definition(data: dict[str, Any]) -> AgentDefinition:

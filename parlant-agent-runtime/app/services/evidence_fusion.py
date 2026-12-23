@@ -1,0 +1,468 @@
+"""证据去重 / 相关性打分 / 过滤 / 注入块构建（docs/specs/evidence-fusion.md §4-5 阶段1）。
+
+确定性优先：embedding 不可用/失败时自动降级为确定性分量重归一化；本阶段不做 LLM 判定。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import math
+import os
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import structlog
+
+from app.models.definition import AgentDefinition, EvidenceFusionConfig
+from app.services.evidence_normalize import EvidenceItem, normalize_text, normalize_url
+
+logger = structlog.get_logger()
+
+Embedder = Callable[[list[str]], Awaitable[list[list[float]] | None]]
+
+LOW_CONFIDENCE_DIRECTIVE = (
+    "未获取到足够置信度的资料，回答应说明暂未查到可靠信息并建议用户核实或转人工，"
+    "不得凭模型记忆编造具体数据。"
+)
+NO_RESULTS_DIRECTIVE = (
+    "未检索到相关资料，回答应说明暂未查到相关数据并建议用户核实或转人工，"
+    "不得凭模型记忆编造具体数据。"
+)
+
+
+# ---------------------------------------------------------------- 配置解析
+def _env_bool(name: str) -> bool | None:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return None
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _env_int(name: str) -> int | None:
+    val = _env_float(name)
+    return int(val) if val is not None else None
+
+
+def _env_config_dict() -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    mapping: dict[str, tuple[str, Callable[[str], Any]]] = {
+        "enabled": ("EVIDENCE_FUSION_ENABLED", _env_bool),
+        "min_final_score": ("EVIDENCE_FUSION_MIN_FINAL_SCORE", _env_float),
+        "top_k": ("EVIDENCE_FUSION_TOP_K", _env_int),
+        "use_embedding": ("EVIDENCE_FUSION_USE_EMBEDDING", _env_bool),
+        "use_llm_judge": ("EVIDENCE_FUSION_USE_LLM_JUDGE", _env_bool),
+        "use_llm_rerank": ("EVIDENCE_FUSION_USE_LLM_RERANK", _env_bool),
+        "conflict_tolerance": ("EVIDENCE_FUSION_CONFLICT_TOLERANCE", _env_float),
+        "max_items": ("EVIDENCE_FUSION_MAX_ITEMS", _env_int),
+        "max_item_chars": ("EVIDENCE_FUSION_MAX_ITEM_CHARS", _env_int),
+        "max_prompt_chars": ("EVIDENCE_FUSION_MAX_PROMPT_CHARS", _env_int),
+        "llm_timeout_seconds": ("EVIDENCE_FUSION_LLM_TIMEOUT_SECONDS", _env_float),
+    }
+    for key, (env_name, parser) in mapping.items():
+        val = parser(env_name)
+        if val is not None:
+            data[key] = val
+    weights: dict[str, Any] = {}
+    for key, env_name in (
+        ("alpha", "EVIDENCE_FUSION_WEIGHT_ALPHA"),
+        ("beta", "EVIDENCE_FUSION_WEIGHT_BETA"),
+        ("gamma", "EVIDENCE_FUSION_WEIGHT_GAMMA"),
+        ("delta", "EVIDENCE_FUSION_WEIGHT_DELTA"),
+    ):
+        val = _env_float(env_name)
+        if val is not None:
+            weights[key] = val
+    if weights:
+        data["weights"] = weights
+    return data
+
+
+def _base_config() -> EvidenceFusionConfig:
+    data = _env_config_dict()
+    try:
+        return EvidenceFusionConfig.model_validate(data)
+    except Exception as exc:  # noqa: BLE001 - 非法 env 配置回退默认并告警
+        logger.warning(f"[parlant-agent] evidence_fusion env 配置非法，回退默认：{exc}")
+        return EvidenceFusionConfig()
+
+
+def resolve_effective_config(definition: AgentDefinition | None) -> EvidenceFusionConfig:
+    """有效配置：Agent 定义覆盖 > env > 默认（平台配置阶段2接入）。"""
+    base = _base_config()
+    override = getattr(definition, "evidence_fusion", None) if definition is not None else None
+    if override is None:
+        return base
+    try:
+        merged = base.model_dump()
+        ov = override.model_dump(exclude_unset=True)
+        if "weights" in ov and isinstance(ov["weights"], dict):
+            merged["weights"] = {**merged.get("weights", {}), **ov["weights"]}
+            ov = {k: v for k, v in ov.items() if k != "weights"}
+        merged.update(ov)
+        return EvidenceFusionConfig.model_validate(merged)
+    except Exception as exc:  # noqa: BLE001 - 定义覆盖非法不阻断，回退 base
+        logger.warning(f"[parlant-agent] evidence_fusion 定义配置非法，回退 env/默认：{exc}")
+        return base
+
+
+# ---------------------------------------------------------------- 去重
+def _item_text(item: EvidenceItem) -> str:
+    return normalize_text(f"{item.title} {item.content}".strip())
+
+
+def _simhash(text: str) -> int:
+    s = text[:2000]
+    if len(s) < 3:
+        shingles = [s] if s else []
+    else:
+        shingles = [s[i : i + 3] for i in range(len(s) - 2)]
+    if not shingles:
+        return 0
+    vec = [0] * 64
+    for sh in shingles:
+        h = int.from_bytes(hashlib.blake2b(sh.encode("utf-8"), digest_size=8).digest(), "big")
+        for bit in range(64):
+            vec[bit] += 1 if (h >> bit) & 1 else -1
+    out = 0
+    for bit, v in enumerate(vec):
+        if v > 0:
+            out |= 1 << bit
+    return out
+
+
+def _merge_item(into: EvidenceItem, other: EvidenceItem) -> None:
+    srcs = list(dict.fromkeys([*into.sources, *other.sources]))
+    into.sources = srcs
+    into.multi_source_count = len(srcs)
+    if other.score is not None and (into.score is None or other.score > into.score):
+        into.score = other.score
+    if len(other.content) > len(into.content) and other.content:
+        into.content = other.content
+    if not into.title and other.title:
+        into.title = other.title
+    if not into.url and other.url:
+        into.url = other.url
+    if not into.published_at and other.published_at:
+        into.published_at = other.published_at
+    if other.meta:
+        into.meta = {**other.meta, **into.meta}
+
+
+def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
+    """精确去重（URL/规范文本前缀）+ simhash 近重复合并。"""
+    result: list[EvidenceItem] = []
+    exact: dict[str, EvidenceItem] = {}
+    for item in items:
+        if not item.sources:
+            item.sources = [item.source]
+        item.multi_source_count = len(item.sources)
+        key = normalize_url(item.url) if item.url else _item_text(item)[:200]
+        if not key:
+            result.append(item)
+            continue
+        existing = exact.get(key)
+        if existing is not None:
+            _merge_item(existing, item)
+            continue
+        exact[key] = item
+        result.append(item)
+
+    merged: list[EvidenceItem] = []
+    hashes: list[int] = []
+    for item in result:
+        text = _item_text(item)
+        h = _simhash(text) if len(text) >= 40 else 0
+        dup_idx = -1
+        if h:
+            for idx, (cand, ch) in enumerate(zip(merged, hashes)):
+                if ch and (h ^ ch).bit_count() <= 3:
+                    dup_idx = idx
+                    break
+        if dup_idx >= 0:
+            _merge_item(merged[dup_idx], item)
+            # 合并后重新计算 simhash
+            new_text = _item_text(merged[dup_idx])
+            hashes[dup_idx] = _simhash(new_text) if len(new_text) >= 40 else hashes[dup_idx]
+        else:
+            merged.append(item)
+            hashes.append(h)
+    for item in merged:
+        item.multi_source_count = max(1, len(item.sources))
+    return merged
+
+
+# ---------------------------------------------------------------- embedding 与打分
+async def embed_texts_with_litellm(texts: list[str]) -> list[list[float]] | None:
+    """批量 embedding（复用 runtime LITELLM_EMBEDDING_* / LITELLM_PROVIDER_* 配置）；失败返回 None。"""
+    model = (os.environ.get("LITELLM_EMBEDDING_MODEL_NAME") or "").strip()
+    if not model or not texts:
+        return None
+    try:
+        import litellm
+
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "input": texts,
+            "api_key": os.environ.get("LITELLM_PROVIDER_API_KEY"),
+            "api_base": os.environ.get("LITELLM_PROVIDER_BASE_URL"),
+        }
+        timeout = float(os.environ.get("EVIDENCE_EMBEDDING_TIMEOUT_SECONDS", "10"))
+        response = await asyncio.wait_for(litellm.aembedding(**kwargs), timeout=timeout)
+        data = getattr(response, "data", None)
+        if not data and isinstance(response, dict):
+            data = response.get("data")
+        if not isinstance(data, list):
+            return None
+        vectors: list[list[float]] = []
+        for entry in data:
+            emb = entry.get("embedding") if isinstance(entry, dict) else getattr(entry, "embedding", None)
+            if not isinstance(emb, list):
+                return None
+            vectors.append([float(x) for x in emb])
+        return vectors if len(vectors) == len(texts) else None
+    except Exception as exc:  # noqa: BLE001 - embedding 失败降级
+        logger.warning(f"[parlant-agent] evidence_fusion embedding 不可用（降级）：{type(exc).__name__}: {exc}")
+        return None
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0 or nb == 0:
+        return 0.0
+    sim = dot / (na * nb)
+    return max(0.0, min(1.0, sim))
+
+
+def _recency(published_at: str | None) -> float:
+    if not published_at:
+        return 0.0
+    s = published_at.strip()
+    dt: datetime | None = None
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            dt = datetime.strptime(s[:19], fmt).replace(tzinfo=UTC)
+            break
+        except ValueError:
+            continue
+    if dt is None:
+        m = re.search(r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})", s)
+        if m:
+            try:
+                dt = datetime(
+                    int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=UTC
+                )
+            except ValueError:
+                dt = None
+    if dt is None:
+        return 0.0
+    now = datetime.now(UTC)
+    days = max(0.0, (now - dt).total_seconds() / 86400.0)
+    return math.exp(-days / 365.0)
+
+
+def _embedding_text(item: EvidenceItem) -> str:
+    text = f"{item.title}\n{item.content}".strip()
+    return text[:1000]
+
+
+@dataclass
+class FusionResult:
+    status: str  # ok | low_confidence | no_results
+    items: list[EvidenceItem] = field(default_factory=list)
+    candidates_count: int = 0
+    dropped_count: int = 0
+    max_score: float | None = None
+    degraded: bool = False
+    warnings: list[str] = field(default_factory=list)
+    parse_modes: list[str] = field(default_factory=list)
+    input_truncated: bool = False
+
+
+async def rerank_and_filter(
+    items: list[EvidenceItem],
+    query: str,
+    config: EvidenceFusionConfig,
+    *,
+    embedder: Embedder | None = None,
+    parse_modes: list[str] | None = None,
+    input_truncated: bool = False,
+) -> FusionResult:
+    """去重 → 相关性打分（embedding 可降级）→ 阈值过滤 → top_k。"""
+    deduped = dedupe_items(items)
+    candidates_count = len(deduped)
+    if candidates_count == 0:
+        return FusionResult(
+            status="no_results",
+            candidates_count=0,
+            dropped_count=0,
+            parse_modes=list(parse_modes or []),
+            input_truncated=input_truncated,
+        )
+
+    warnings: list[str] = []
+    embeddings_ok = False
+    sims: list[float] = [0.0] * candidates_count
+    if config.use_embedding and query.strip():
+        fn = embedder or embed_texts_with_litellm
+        try:
+            texts = [query.strip()] + [_embedding_text(it) for it in deduped]
+            vectors = await fn(texts)
+        except Exception as exc:  # noqa: BLE001 - embedding 异常降级
+            logger.warning(f"[parlant-agent] evidence_fusion embedder 异常（降级）：{exc!r}")
+            vectors = None
+        if vectors and len(vectors) == len(texts) and all(len(v) == len(vectors[0]) for v in vectors):
+            embeddings_ok = True
+            qv = vectors[0]
+            sims = [_cosine(qv, v) for v in vectors[1:]]
+        else:
+            warnings.append("embedding_unavailable")
+    elif config.use_embedding:
+        warnings.append("embedding_skipped_no_query")
+
+    degraded = config.use_embedding and not embeddings_ok
+    w = config.weights
+    weights: dict[str, float] = {
+        "alpha": w.alpha,
+        "beta": w.beta if embeddings_ok else 0.0,
+        "gamma": w.gamma,
+        "delta": w.delta,
+    }
+    total_w = sum(weights.values())
+    if total_w <= 0:
+        weights = {"alpha": 1.0, "beta": 0.0, "gamma": 0.0, "delta": 0.0}
+        total_w = 1.0
+
+    for idx, item in enumerate(deduped):
+        source_score = item.score if item.score is not None else 0.5
+        if item.score is None:
+            warnings.append("missing_source_score")
+        multi = 1.0 if item.multi_source_count >= 2 else 0.0
+        rec = _recency(item.published_at)
+        raw = (
+            weights["alpha"] * source_score
+            + weights["beta"] * sims[idx]
+            + weights["gamma"] * multi
+            + weights["delta"] * rec
+        )
+        item.final_score = max(0.0, min(1.0, raw / total_w))
+
+    kept = [it for it in deduped if it.final_score >= config.min_final_score]
+    kept.sort(key=lambda it: it.final_score, reverse=True)
+    kept = kept[: config.top_k]
+    dropped_count = candidates_count - len(kept)
+    max_score = max((it.final_score for it in deduped), default=None)
+    if not kept:
+        return FusionResult(
+            status="low_confidence",
+            items=[],
+            candidates_count=candidates_count,
+            dropped_count=dropped_count,
+            max_score=max_score,
+            degraded=degraded,
+            warnings=list(dict.fromkeys(warnings)),
+            parse_modes=list(parse_modes or []),
+            input_truncated=input_truncated,
+        )
+    return FusionResult(
+        status="ok",
+        items=kept,
+        candidates_count=candidates_count,
+        dropped_count=dropped_count,
+        max_score=max_score,
+        degraded=degraded,
+        warnings=list(dict.fromkeys(warnings)),
+        parse_modes=list(parse_modes or []),
+        input_truncated=input_truncated,
+    )
+
+
+def build_fusion_block(
+    result: FusionResult,
+    config: EvidenceFusionConfig,
+) -> dict[str, Any]:
+    """把融合结果压缩为注入 LLM 的统一证据块（受 max_item_chars / max_prompt_chars 约束）。"""
+    if result.status == "no_results":
+        return {
+            "schema_version": 1,
+            "status": "no_results",
+            "insufficient_evidence": True,
+            "reason": "no_results",
+            "directive": NO_RESULTS_DIRECTIVE,
+        }
+    if result.status == "low_confidence":
+        return {
+            "schema_version": 1,
+            "status": "low_confidence",
+            "insufficient_evidence": True,
+            "reason": "low_confidence",
+            "candidates_count": result.candidates_count,
+            "dropped_count": result.dropped_count,
+            "max_score": round(result.max_score, 4) if result.max_score is not None else None,
+            "directive": LOW_CONFIDENCE_DIRECTIVE,
+        }
+
+    public_items = [it.to_public_dict(config.max_item_chars) for it in result.items]
+    truncated = bool(result.input_truncated)
+
+    def _compact(block_obj: dict[str, Any]) -> int:
+        return len(json.dumps(block_obj, ensure_ascii=False, separators=(",", ":")))
+
+    # 先按 top 截断条目数，再对单条内容/标题/URL 做有界裁剪，防止死循环
+    for _ in range(12):
+        if not public_items:
+            break
+        block: dict[str, Any] = {
+            "schema_version": 1,
+            "status": "ok",
+            "items": public_items,
+            "dropped_count": result.dropped_count,
+        }
+        if truncated or any(x.get("truncated") for x in public_items):
+            block["truncated"] = True
+        size = _compact(block)
+        if size <= config.max_prompt_chars:
+            return block
+        if len(public_items) > 1:
+            public_items.pop()
+            truncated = True
+            continue
+        item = dict(public_items[0])
+        over = size - config.max_prompt_chars
+        for key in ("content", "title", "url"):
+            val = str(item.get(key) or "")
+            if not val:
+                continue
+            need = min(len(val), max(20, over + 2))
+            item[key] = val[:-need] + "…" if len(val) > need else ""
+            over = max(0, over - need)
+            if over <= 0:
+                break
+        item["truncated"] = True
+        public_items = [item]
+        truncated = True
+    return {
+        "schema_version": 1,
+        "status": "low_confidence",
+        "insufficient_evidence": True,
+        "reason": "prompt_budget_exhausted",
+        "directive": LOW_CONFIDENCE_DIRECTIVE,
+    }

@@ -14,14 +14,13 @@ engine.not_prepared 与 process 根 span I/O 插桩，见 docs/06-dev-process/05
 `state.iterations[-1].executed_tools`；tool 节点命中看路径尾节点 type（runtime 有 definition）。
 """
 
-from typing import Any, Optional
+from typing import Any
 
 from opentelemetry import trace
 from parlant.core.engines.alpha.engine_context import EngineContext
 from parlant.core.engines.alpha.hooks import EngineHookResult, EngineHooks
 
 from app.services import get_runtime
-
 from app.utils.journey_labels import JourneyLabelResolver
 
 _resolver = JourneyLabelResolver()
@@ -59,7 +58,7 @@ def _process_span_output(context: EngineContext) -> None:
 async def _process_span_input_hook(
     context: EngineContext,
     payload: Any = None,
-    exc: Optional[Exception] = None,
+    exc: Exception | None = None,
 ) -> EngineHookResult:
     try:
         _process_span_input(context)
@@ -71,7 +70,7 @@ async def _process_span_input_hook(
 async def _process_span_output_hook(
     context: EngineContext,
     payload: Any = None,
-    exc: Optional[Exception] = None,
+    exc: Exception | None = None,
 ) -> EngineHookResult:
     try:
         _process_span_output(context)
@@ -83,7 +82,7 @@ async def _process_span_output_hook(
 async def _journey_progress_log(
     context: EngineContext,
     payload: Any = None,
-    exc: Optional[Exception] = None,
+    exc: Exception | None = None,
 ) -> EngineHookResult:
     """旅程推进观测日志（index:名称）；观测失败不影响主链路。"""
     try:
@@ -131,8 +130,13 @@ async def configure_engine_hooks(hooks: EngineHooks) -> EngineHooks:
     同时挂检索器 hooks（app/extensions/retrieval.py）：on_preparing 并行启动
     RAGFlow 检索、on_generating_messages 注入 tool event（等价 SDK agent 级 retriever）。
     """
+    from app.extensions.evidence_fusion import (
+        on_generating_messages as _evidence_fusion_on_generating_messages,
+    )
     from app.extensions.retrieval import (
         on_generating_messages as _retrieval_on_generating_messages,
+    )
+    from app.extensions.retrieval import (
         on_preparing as _retrieval_on_preparing,
     )
 
@@ -141,4 +145,6 @@ async def configure_engine_hooks(hooks: EngineHooks) -> EngineHooks:
     hooks.on_messages_emitted.append(_process_span_output_hook)
     hooks.on_preparing.append(_retrieval_on_preparing)
     hooks.on_generating_messages.append(_retrieval_on_generating_messages)
+    # 证据融合必须在检索器注入之后执行（读取本轮全部 tool_events）
+    hooks.on_generating_messages.append(_evidence_fusion_on_generating_messages)
     return hooks

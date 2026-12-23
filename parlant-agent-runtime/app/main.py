@@ -27,11 +27,9 @@ import parlant.sdk as p
 
 from app.boundary.policies import build_container
 from app.config import get_settings
-from app.models import parse_definition
 from app.extensions.observability.hooks import configure_engine_hooks
-from app.routers.app_setup import configure_api
-from app.services import get_runtime, init_runtime
-from app.core import load_definition
+from app.extensions.observability.langfuse_otel import configure_langfuse_otel
+from app.models import parse_definition
 from app.patches.atomic_json_file import install_atomic_json_file_write
 from app.patches.do_generate import install_litellm_patches
 from app.patches.eval_model_split import install_eval_model_split
@@ -40,10 +38,12 @@ from app.patches.journey_hash_stable import install_stable_journey_hash
 from app.patches.plugin_client_proxy import install_plugin_client_no_proxy
 from app.patches.span_enrichment import install_span_enrichment
 from app.patches.tool_call_span import install_tool_call_span
-from app.extensions.observability.langfuse_otel import configure_langfuse_otel
+from app.patches.tool_payload_limit import install_tool_payload_limit
+from app.routers.app_setup import configure_api
+from app.services import get_runtime, init_runtime
 
 
-def install_runtime_patches() -> None:
+def install_runtime_patches(tool_result_max_payload_kb: int = 512) -> None:
     """统一安装全部 runtime → parlant SDK 补丁（A 类，app/patches/，全部幂等）。
 
     唯一安装入口：**各包 `__init__.py` 不放安装逻辑**，新增 patch 时在此登记。
@@ -57,6 +57,7 @@ def install_runtime_patches() -> None:
     install_plugin_client_no_proxy()  # 插件工具客户端 trust_env=False（系统代理劫持 127.0.0.1:8818 致 ConnectError）
     install_litellm_patches()         # DeepSeek 关 reasoning（按 provider 路由）+ gen_ai span
     install_tool_call_span()          # 工具调用 Langfuse observation（type=tool，input/output）
+    install_tool_payload_limit(tool_result_max_payload_kb)  # 工具结果回传上限（16KB -> 可配，适配技能 JSON 256KB）
     install_span_enrichment()         # 引擎容器 span 的 input/output 补充（prep_iteration/matcher/tool_caller/message_generation/response_analysis）
 
 
@@ -90,7 +91,9 @@ async def _load_published_agents() -> list[str]:
         published = []
 
     if not published:
-        # 降级：示例定义内存加载（不再写库）
+        # 降级：示例定义内存加载（不再写库；惰性导入避免 app.core ↔ app.services 循环导入）
+        from app.core import load_definition
+
         data = load_definition()
         definition = parse_definition(data)
         agent = await rt.registry.load(definition)
@@ -129,7 +132,7 @@ async def _load_published_agents_after_ready(server: p.Server) -> None:
 async def main() -> None:
     settings = get_settings()
     # 全部 SDK 补丁的统一安装入口（app/patches/，幂等；须在 p.Server 装配前完成）。
-    install_runtime_patches()
+    install_runtime_patches(settings.parlant_tool_result_max_payload_kb)
     # 在 p.Server 进入前派生 OTEL_* → Parlant 的 OpenTelemetryTracer 由此导出到 langfuse。
     configure_langfuse_otel(settings)
 
