@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     minio_secret_key: str = "infini_rag_flow"
     minio_secure: bool = False
     minio_skills_bucket: str = "parlant-skills"
+    # 链路观测原始结果归档（Langfuse 只留预览+引用；完整 payload 存对象存储）
+    minio_artifacts_bucket: str = "parlant-artifacts"
+    trace_artifact_ttl_days: int = 30
+    trace_artifact_max_bytes: int = 2 * 1024 * 1024
 
     # 会话诊断（AI 诊断，独立于对话/评估模型；未配置时诊断任务 failed 并给出明确原因）
     diagnosis_llm_model: str = Field(

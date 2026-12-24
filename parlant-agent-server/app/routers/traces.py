@@ -18,8 +18,10 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 
 from app.authz import TRACE_READ, AuthorizationContext, require
+from app.services.trace_artifacts import TraceArtifactError
 
 traces_router = APIRouter(prefix="/api/traces", tags=["traces"])
 
@@ -50,9 +52,45 @@ async def get_trace(
             status_code=502,
             detail=f"langfuse 读取失败（HTTP {status}）：{body or exc}",
         ) from exc
-    except Exception as exc:  # noqa: BLE001 - 见 _map
+    except Exception as exc:
         raise HTTPException(status_code=502, detail=f"langfuse 不可达：{exc}") from exc
 
     if not observations:
         raise HTTPException(status_code=404, detail="langfuse 未找到该 trace 的链路数据")
     return {"trace_id": trace_id, "observations": observations}
+
+
+@traces_router.get("/{trace_id}/artifacts")
+async def list_trace_artifacts(
+    trace_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(TRACE_READ)),
+) -> dict[str, Any]:
+    """列出某 trace 的原始结果 artifact 元数据（完整内容通过 raw_ref 下载）。"""
+    svc = request.app.state.trace_artifact_service
+    artifacts = await svc.list(trace_id)
+    return {"trace_id": trace_id, "artifacts": artifacts}
+
+
+@traces_router.get("/{trace_id}/artifacts/{artifact_id}")
+async def get_trace_artifact(
+    trace_id: str,
+    artifact_id: str,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(TRACE_READ)),
+) -> Response:
+    """下载/查看 artifact 原文（带 TRACE_READ 鉴权；校验归属 trace_id）。"""
+    svc = request.app.state.trace_artifact_service
+    try:
+        meta, raw = await svc.get_content(trace_id, artifact_id)
+    except TraceArtifactError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return Response(
+        content=raw,
+        media_type=str(meta.get("content_type") or "application/json"),
+        headers={
+            "X-Artifact-Sha256": str(meta.get("sha256") or ""),
+            "X-Artifact-Id": str(meta.get("artifact_id") or artifact_id),
+            "X-Artifact-Size": str(meta.get("size") or len(raw)),
+        },
+    )

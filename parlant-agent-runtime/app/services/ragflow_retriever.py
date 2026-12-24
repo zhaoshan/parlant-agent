@@ -28,6 +28,7 @@ import httpx
 import structlog
 
 from app.models.definition import RetrieverDef
+from app.utils.log_format import current_trace_id, log_info, log_warning
 
 logger = structlog.get_logger()
 
@@ -55,15 +56,29 @@ def _truncate(text: str) -> str:
     return text if len(text) <= MAX_CHUNK_CHARS else text[:MAX_CHUNK_CHARS] + "…"
 
 
-async def retrieve(retriever: RetrieverDef, query: str) -> dict[str, Any] | None:
-    """执行一次 RAGFlow 检索，返回注入 LLM 的 data（{results, total}）；失败/无结果返回 None。"""
+async def retrieve_with_raw(
+    retriever: RetrieverDef, query: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """执行 RAGFlow 检索：返回 (注入 LLM 的截断 data, 原始响应 raw)；失败/无结果 data=None。
+
+    raw 包含脱敏请求（不含 api_key，存 header 不进 body）与完整 RAGFlow 响应，供 artifact 归档；
+    data 中 chunk content 仍按 MAX_CHUNK_CHARS 截断（控制 prompt 预算）。
+    """
+    business = f"retriever:{retriever.id}"
+
+    def _warn(msg: str) -> None:
+        log_warning(logger, business, msg, trace_id=current_trace_id())
+
+    def _info(msg: str) -> None:
+        log_info(logger, business, msg, trace_id=current_trace_id())
+
     query = (query or "").strip()
     if not query or len(query) < int(retriever.min_query_length or 0):
-        return None
+        return None, None
     api_key = resolve_api_key(retriever)
     if not api_key:
-        logger.warning(f"[retriever:{retriever.id}] 无 api_key（定义层未填且 env RAGFLOW_API_KEY 未设），跳过")
-        return None
+        _warn("无 api_key（定义层未填且 env RAGFLOW_API_KEY 未设），跳过")
+        return None, None
 
     endpoint = (retriever.endpoint or "").rstrip("/")
     url = endpoint if endpoint.endswith("/retrieval") else f"{endpoint}/retrieval"
@@ -94,20 +109,27 @@ async def retrieve(retriever: RetrieverDef, query: str) -> dict[str, Any] | None
         # HTTP 200 也可能是业务错误（code≠0），需分开判断
         payload = resp.json() if resp.content else {}
     except Exception as exc:  # noqa: BLE001 - 检索失败不打断对话
-        logger.warning(f"[retriever:{retriever.id}] 请求失败 {type(exc).__name__}: {exc} | {url}")
-        return None
+        _warn(f"请求失败 {type(exc).__name__}: {exc} | {url}")
+        return None, {
+            "query": query,
+            "request": body,
+            "error": f"{type(exc).__name__}: {exc}"[:500],
+        }
 
+    raw_obj: dict[str, Any] = {
+        "query": query,
+        "request": body,
+        "status_code": resp.status_code,
+        "response": payload,
+    }
     if resp.status_code >= 400:
-        logger.warning(
-            f"[retriever:{retriever.id}] HTTP {resp.status_code}: {url} -> {str(payload)[:200]}"
-        )
-        return None
+        _warn(f"HTTP {resp.status_code}: {url} -> {str(payload)[:200]}")
+        return None, raw_obj
     if str(payload.get("code")) != "0":
-        logger.warning(
-            f"[retriever:{retriever.id}] RAGFlow 业务错误 code={payload.get('code')} "
-            f"message={payload.get('message')!r}"
+        _warn(
+            f"RAGFlow 业务错误 code={payload.get('code')} message={payload.get('message')!r}"
         )
-        return None
+        return None, raw_obj
 
     data = payload.get("data") or {}
     chunks = data.get("chunks") or []
@@ -128,11 +150,16 @@ async def retrieve(retriever: RetrieverDef, query: str) -> dict[str, Any] | None
     results.sort(key=lambda x: (x["score"] is None, -(x["score"] or 0.0)))
     results = results[:top_k]
     if not results:
-        logger.info(f"[retriever:{retriever.id}] query={query[:40]!r} -> 0 条命中")
-        return None
+        _info(f"query={query[:40]!r} -> 0 条命中")
+        return None, raw_obj
 
-    logger.info(
-        f"[retriever:{retriever.id}] query={query[:40]!r} -> {len(results)} 条"
-        f"（total={data.get('total')}）"
+    _info(
+        f"query={query[:40]!r} -> {len(results)} 条（total={data.get('total')}）"
     )
-    return {"results": results, "total": data.get("total", len(results))}
+    return {"results": results, "total": data.get("total", len(results))}, raw_obj
+
+
+async def retrieve(retriever: RetrieverDef, query: str) -> dict[str, Any] | None:
+    """兼容入口：仅返回注入 LLM 的截断 data（完整原始响应走 retrieve_with_raw）。"""
+    data, _raw = await retrieve_with_raw(retriever, query)
+    return data

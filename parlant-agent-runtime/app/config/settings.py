@@ -75,6 +75,11 @@ class Settings(BaseSettings):
     # 需调高覆盖（runtime install_runtime_patches 会在 p.Server 装配前写入 SDK 模块常量）。
     parlant_tool_result_max_payload_kb: int = Field(default=512, ge=16, le=4096)
 
+    # 链路观测原始结果归档（tool/retriever 完整结果 → server internal artifact → MinIO；失败降级不阻断）
+    trace_artifact_enabled: bool = True
+    trace_artifact_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    tool_span_preview_chars: int = Field(default=8000, ge=500, le=200000)
+
     # 评估模型护栏（2026-11 评估管线加固）：on=评估缓存 miss 且当前 LITELLM_PROVIDER_MODEL_NAME
     # 不在验证名单（env EVAL_PROVEN_MODEL_MARKERS，逗号分隔，缺省 SiliconFlow DeepSeek-V4-Flash）时
     # 拒绝评估（blocked）——SDK 单 NLP 服务、plumbing 级"评估/对话双模型"不可行，故 fail-closed：

@@ -9,6 +9,7 @@ import { sessionsApi, tracesApi } from '../api/client'
 import type { SessionLedgerRow, SessionMessage, TraceObservation } from '../api/types'
 import { TraceIcon } from '../components/Icons'
 import DiagnosisPanel from '../components/DiagnosisPanel'
+import ArtifactViewer from '../components/ArtifactViewer'
 import { useApp } from '../store/app'
 import { agentInitial } from '../utils/agent'
 
@@ -584,8 +585,18 @@ function IoBlock({ label, data }: { label: string; data: unknown }) {
   )
 }
 
+function artifactMeta(meta: unknown): { rawRef: string; artifactId: string; truncated: boolean } {
+  if (!meta || typeof meta !== 'object') return { rawRef: '', artifactId: '', truncated: false }
+  const m = meta as Record<string, unknown>
+  const rawRef = typeof m.raw_ref === 'string' ? m.raw_ref : ''
+  const artifactId = typeof m.artifact_id === 'string' ? m.artifact_id : ''
+  const truncated = m.output_truncated === true || m.output_truncated === 'true'
+  return { rawRef, artifactId, truncated }
+}
+
 /** 右侧节点详情：头 + 状态 + generation 指标 + Input/Output/Metadata + 通用标识 */
 function NodeDetail({ obs }: { obs: TraceObservation }) {
+  const artifact = artifactMeta(obs.metadata)
   const meta = TRACE_TYPE_META[obs.type] ?? { label: obs.type, cls: 'text-[var(--ink-2)]' }
   const isErr = obs.level === 'ERROR'
   const isWarn = obs.level === 'WARNING'
@@ -647,6 +658,15 @@ function NodeDetail({ obs }: { obs: TraceObservation }) {
                 </span>
               )}
             </div>
+          )}
+
+          {(artifact.rawRef || artifact.artifactId) && (
+            <ArtifactViewer
+              traceId={obs.traceId}
+              rawRef={artifact.rawRef}
+              artifactId={artifact.artifactId}
+              previewTruncated={artifact.truncated}
+            />
           )}
 
           <IoBlock label="Input" data={obs.input} />

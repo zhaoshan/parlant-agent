@@ -15,20 +15,22 @@ from app.repository.agent_definition_repository import (
     STATUS_PUBLISHED,
     AgentDefinitionRepository,
 )
+from app.repository.diagnosis_repository import SessionDiagnosisRepository
 from app.repository.journey_layout_repository import JourneyLayoutRepository
 from app.repository.session_message_repository import SessionMessageRepository
-from app.repository.diagnosis_repository import SessionDiagnosisRepository
 from app.repository.skill_repository import SkillRepository
+from app.repository.trace_artifact_repository import TraceArtifactRepository
 from app.repository.user_session_repository import UserSessionRepository
 
 __all__ = [
-    "AgentDefinitionRepository",
-    "JourneyLayoutRepository",
-    "UserSessionRepository",
-    "SessionMessageRepository",
-    "SessionDiagnosisRepository",
-    "SkillRepository",
+    "STATUS_ARCHIVED",
     "STATUS_DRAFT",
     "STATUS_PUBLISHED",
-    "STATUS_ARCHIVED",
+    "AgentDefinitionRepository",
+    "JourneyLayoutRepository",
+    "SessionDiagnosisRepository",
+    "SessionMessageRepository",
+    "SkillRepository",
+    "TraceArtifactRepository",
+    "UserSessionRepository",
 ]

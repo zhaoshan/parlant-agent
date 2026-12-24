@@ -25,8 +25,21 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# 应用级 stdlib 日志：INFO 起、stderr 直出（与 uvicorn 日志并存；仅在没有 root handler 时生效）
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+from app.utils.log_format import UnifiedLogFormatter, log_warning
+
+# 应用级 stdlib 日志：统一时间戳/小写级别格式（与 uvicorn 日志并存；仅在没有 root handler 时生效）
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)-8s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+for _handler in logging.getLogger().handlers:
+    _handler.setFormatter(
+        UnifiedLogFormatter(
+            fmt="%(asctime)s [%(levelname)-8s] %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
 
 from app.authz import get_auth_provider
 from app.authz.middleware import AuthzMiddleware
@@ -37,19 +50,22 @@ from app.middleware.widget_cors import WidgetCorsMiddleware
 from app.repository import (
     AgentDefinitionRepository,
     JourneyLayoutRepository,
-    SessionMessageRepository,
     SessionDiagnosisRepository,
+    SessionMessageRepository,
     SkillRepository,
+    TraceArtifactRepository,
     UserSessionRepository,
 )
+from app.repository.widget_deployment_repository import WidgetDeploymentRepository
 from app.routers import (
     agents_router,
-    diagnosis_router,
     auth_router,
     customers_router,
+    diagnosis_router,
     handoff_router,
     health_router,
     internal_agents_router,
+    internal_artifacts_router,
     internal_sessions_router,
     internal_skills_router,
     me_router,
@@ -59,9 +75,9 @@ from app.routers import (
     tools_router,
     traces_router,
 )
-from app.repository.widget_deployment_repository import WidgetDeploymentRepository
 from app.routers.widget import widget_admin_router, widget_public_router
 from app.services import AgentDefinitionService, DiagnosisService, SessionService, SkillService
+from app.services.trace_artifacts import TraceArtifactService
 
 
 @asynccontextmanager
@@ -87,6 +103,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await skill_repo.ensure_schema()
     diagnosis_repo = SessionDiagnosisRepository(mysql)
     await diagnosis_repo.ensure_schema()
+    trace_artifact_repo = TraceArtifactRepository(mysql)
+    await trace_artifact_repo.ensure_schema()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -115,10 +133,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_skills_bucket)
     except Exception as exc:  # noqa: BLE001 - MinIO 未开放时启动不失败，技能文件操作再报 503
-        print(
-            f"[skills] MinIO bucket 初始化失败（{settings.minio_endpoint}，{type(exc).__name__}: {exc}）"
-            "——技能文件读写将不可用，元数据查询不受影响"
+        log_warning(
+            logging.getLogger(__name__),
+            "skills",
+            f"MinIO bucket 初始化失败（{settings.minio_endpoint}，{type(exc).__name__}: {exc}）"
+            "——技能文件读写将不可用，元数据查询不受影响",
         )
+
+    trace_artifact_service = TraceArtifactService(
+        trace_artifact_repo,
+        minio_client,
+        settings.minio_artifacts_bucket,
+        ttl_days=settings.trace_artifact_ttl_days,
+        max_bytes=settings.trace_artifact_max_bytes,
+    )
+    try:
+        await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_artifacts_bucket)
+    except Exception as exc:  # noqa: BLE001 - MinIO 不可用仅告警
+        log_warning(
+            logging.getLogger(__name__),
+            "trace-artifacts",
+            f"MinIO artifacts bucket 初始化失败（{settings.minio_endpoint}，{type(exc).__name__}: {exc}）"
+            "——artifact 归档将降级不可用",
+        )
+    try:
+        await trace_artifact_service.purge_expired()
+    except Exception as exc:  # noqa: BLE001 - 清理失败不阻断启动
+        log_warning(logging.getLogger(__name__), "trace-artifacts", f"过期 artifact 清理失败：{exc}")
 
     app.state.mongo = mongo
     app.state.mysql = mysql
@@ -146,6 +187,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.skill_service = skill_service
     app.state.diagnosis_repository = diagnosis_repo
     app.state.diagnosis_service = diagnosis_service
+    app.state.trace_artifact_repository = trace_artifact_repo
+    app.state.trace_artifact_service = trace_artifact_service
     yield
     await mongo.close()
     await mysql.close()
@@ -191,6 +234,7 @@ def create_app() -> FastAPI:
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
     app.include_router(internal_skills_router)
+    app.include_router(internal_artifacts_router)
     # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）
     app.include_router(widget_public_router)
     app.include_router(widget_admin_router)

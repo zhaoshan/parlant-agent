@@ -159,6 +159,23 @@ export interface WidgetDeployment {
 }
 
 /** langfuse ObservationV2（server /api/traces/{id} 透传的扁平数组项） */
+/** 链路原始结果 artifact 元数据（trace_artifacts，MinIO 原文 + MySQL 索引） */
+export interface TraceArtifact {
+  artifact_id: string
+  trace_id: string
+  session_id?: string | null
+  agent_id?: string | null
+  kind: 'tool' | 'retriever' | string
+  name: string
+  span_id?: string | null
+  content_type?: string
+  size: number
+  sha256: string
+  raw_ref: string
+  created_at?: string
+  expires_at?: string | null
+}
+
 export interface TraceObservation {
   id: string
   traceId: string

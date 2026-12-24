@@ -1,7 +1,7 @@
 /** API 客户端：所有请求走 parlant-agent-server（BFF，开发期经 vite 代理 /api → 8081）。 */
 
 import type { BuiltinToolInfo } from './agentDefinition'
-import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, Skill, TraceObservation, WidgetDeployment } from './types'
+import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, Skill, TraceArtifact, TraceObservation, WidgetDeployment } from './types'
 import { getRefreshToken, useAuth } from '../store/auth'
 import type { AuthUser } from '../store/auth'
 
@@ -339,6 +339,16 @@ export const tracesApi = {
   /** 拉取一个 trace 的全部 observation（扁平数组，前端组树） */
   get: (traceId: string) =>
     request<{ trace_id: string; observations: TraceObservation[] }>(`/api/traces/${encodeURIComponent(traceId)}`),
+  /** 列出 trace 的原始结果 artifact 元数据（MinIO 原文索引） */
+  artifacts: (traceId: string) =>
+    request<{ trace_id: string; artifacts: TraceArtifact[] }>(
+      `/api/traces/${encodeURIComponent(traceId)}/artifacts`,
+    ),
+  /** 下载/查看 artifact 原文（JSON；server 校验 TRACE_READ + trace 归属） */
+  artifact: (traceId: string, artifactId: string) =>
+    request<unknown>(
+      `/api/traces/${encodeURIComponent(traceId)}/artifacts/${encodeURIComponent(artifactId)}`,
+    ),
 }
 
 // ---------- 技能市场（技能包：SKILL.md + scripts；文件存 MinIO、元数据 MySQL） ----------

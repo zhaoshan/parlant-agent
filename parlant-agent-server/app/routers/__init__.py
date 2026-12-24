@@ -9,11 +9,16 @@
 """
 
 from app.routers.agents import router as agents_router
-from app.routers.diagnosis import router as diagnosis_router
 from app.routers.auth import me_router
 from app.routers.auth import router as auth_router
+from app.routers.diagnosis import router as diagnosis_router
 from app.routers.health import router as health_router
-from app.routers.internal import internal_agents_router, internal_sessions_router, internal_skills_router
+from app.routers.internal import (
+    internal_agents_router,
+    internal_artifacts_router,
+    internal_sessions_router,
+    internal_skills_router,
+)
 from app.routers.sessions import customers_router, handoff_router, sessions_router
 from app.routers.settings import router as settings_router
 from app.routers.skills import skills_router
@@ -28,6 +33,7 @@ __all__ = [
     "handoff_router",
     "health_router",
     "internal_agents_router",
+    "internal_artifacts_router",
     "internal_sessions_router",
     "internal_skills_router",
     "me_router",

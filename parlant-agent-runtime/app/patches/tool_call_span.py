@@ -14,26 +14,62 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import structlog
 from opentelemetry import trace
+
+from app.services.trace_artifacts import dispatch_artifact, payload_stats, serialize_payload
+from app.utils.log_format import current_trace_id
 
 logger = structlog.get_logger()
 
 _PATCHED = False
 _orig_run_tool: Any = None
 
-_MAX_DUMP_CHARS = 8000
+_DEFAULT_PREVIEW_CHARS = 8000
 
 
-def _dump(value: Any) -> str:
+def _preview_limit() -> int:
+    """工具 span 输出预览上限（TOOL_SPAN_PREVIEW_CHARS；默认 8000）。"""
     try:
-        text = json.dumps(value, ensure_ascii=False, default=str)
+        from app.config import get_settings
+
+        return max(500, int(get_settings().tool_span_preview_chars))
+    except Exception:  # noqa: BLE001 - 配置读取失败回退默认
+        return _DEFAULT_PREVIEW_CHARS
+
+
+def _dump(value: Any, max_chars: int | None = None) -> str:
+    try:
+        text = serialize_payload(value)
     except Exception:  # noqa: BLE001
         text = str(value)
-    return text if len(text) <= _MAX_DUMP_CHARS else text[:_MAX_DUMP_CHARS] + "…(truncated)"
+    limit = max_chars if max_chars is not None else _preview_limit()
+    return text if len(text) <= limit else text[:limit] + "…(truncated)"
+
+
+def _tool_trace_id() -> str:
+    tid = current_trace_id()
+    if tid:
+        return tid
+    try:
+        from parlant.core.engines.alpha.entity_context import EntityContext
+
+        ctx = EntityContext.get()
+        return str(getattr(getattr(ctx, "tracer", None), "trace_id", "") or "")
+    except Exception:  # noqa: BLE001 - 无上下文时返回空
+        return ""
+
+
+def _span_id_of(span: Any) -> str:
+    try:
+        ctx = span.get_span_context()
+        if ctx is not None and getattr(ctx, "is_valid", False):
+            return f"{int(ctx.span_id):016x}"
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
 
 
 async def _patched_run_tool(self: Any, context: Any, tool_call: Any, tool_id: Any) -> Any:
@@ -58,7 +94,43 @@ async def _patched_run_tool(self: Any, context: Any, tool_call: Any, tool_id: An
             data = (result.result or {}).get("data")
         except Exception:  # noqa: BLE001
             data = None
-        span.set_attribute("langfuse.observation.output", _dump(data))
+        full_text = serialize_payload(data)
+        full_chars = len(full_text)
+        _chars, full_sha = payload_stats(data)
+        limit = _preview_limit()
+        preview = full_text if full_chars <= limit else full_text[:limit] + "…(truncated)"
+        preview_truncated = full_chars > limit
+        span.set_attribute("langfuse.observation.output", preview)
+        span.set_attribute("langfuse.observation.metadata.output_chars", str(full_chars))
+        span.set_attribute("langfuse.observation.metadata.output_sha256", full_sha)
+        span.set_attribute("langfuse.observation.metadata.output_truncated", str(preview_truncated).lower())
+        trace_id = _tool_trace_id()
+        session_id = str(getattr(context, "session_id", "") or "")
+        agent_id = str(getattr(context, "agent_id", "") or "")
+        artifact_meta: dict[str, Any] | None = None
+        if data is not None:
+            try:
+                artifact_meta = dispatch_artifact(
+                    data,
+                    kind="tool",
+                    name=name,
+                    trace_id=trace_id,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    span_id=_span_id_of(span),
+                )
+            except Exception:  # noqa: BLE001 - 二次兜底：artifact 绝不阻断工具返回
+                artifact_meta = None
+        if isinstance(artifact_meta, dict) and artifact_meta.get("raw_ref"):
+            span.set_attribute(
+                "langfuse.observation.metadata.raw_ref", str(artifact_meta["raw_ref"])
+            )
+            span.set_attribute(
+                "langfuse.observation.metadata.artifact_id", str(artifact_meta.get("artifact_id") or "")
+            )
+            span.set_attribute("langfuse.observation.metadata.artifact_captured", "true")
+        else:
+            span.set_attribute("langfuse.observation.metadata.artifact_captured", "false")
         if isinstance(data, dict) and data.get("error"):
             span.set_attribute("langfuse.observation.level", "WARNING")
             span.set_attribute("langfuse.observation.status_message", str(data.get("error"))[:300])

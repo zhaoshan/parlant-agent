@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 from opentelemetry import trace
@@ -39,7 +39,9 @@ from parlant.core.tools import ToolId, ToolResult
 
 from app.models.definition import AgentDefinition, RetrieverDef
 from app.services import get_runtime
-from app.services.ragflow_retriever import is_configured, retrieve
+from app.services.ragflow_retriever import MAX_CHUNK_CHARS, is_configured, retrieve_with_raw
+from app.services.trace_artifacts import dispatch_artifact, payload_stats
+from app.utils.log_format import current_trace_id, log_warning, trace_id_for_context
 
 logger = structlog.get_logger()
 
@@ -129,7 +131,7 @@ def _scoped_retrievers(context: EngineContext) -> list[tuple[RetrieverDef, str]]
         if "journey_node" in metadata:
             try:
                 node_id = str(extract_node_id_from_journey_node_guideline_id(g.id))
-            except Exception:  # noqa: BLE001 - 非标准节点指南 id 跳过
+            except Exception:  # noqa: BLE001, S112 - 非标准节点指南 id 跳过
                 continue
             sbase = _base_id(node_id)
             for rid in state_bindings.get(sbase, []):
@@ -138,8 +140,18 @@ def _scoped_retrievers(context: EngineContext) -> list[tuple[RetrieverDef, str]]
     return list(chosen.values())
 
 
+def _span_id_of(span: Any) -> str:
+    try:
+        ctx = span.get_span_context()
+        if ctx is not None and getattr(ctx, "is_valid", False):
+            return f"{int(ctx.span_id):016x}"
+    except Exception:  # noqa: BLE001 - 取 span_id 失败不阻断
+        return ""
+    return ""
+
+
 async def _retrieve_with_span(
-    r: RetrieverDef, query: str, *, trigger: str = "global"
+    r: RetrieverDef, query: str, *, trigger: str = "global", trace_id: str = ""
 ) -> dict[str, Any] | None:
     """检索 + Langfuse observation：子 span（parent = 当前 process span，context 随 task 复制）。
 
@@ -165,7 +177,38 @@ async def _retrieve_with_span(
         )
         span.set_attribute("langfuse.observation.metadata.retriever_id", r.id)
         span.set_attribute("langfuse.observation.metadata.trigger", trigger)
-        data = await retrieve(r, query)
+        data, raw_obj = await retrieve_with_raw(r, query)
+        if raw_obj is not None:
+            raw_chars, raw_sha = payload_stats(raw_obj)
+            span.set_attribute("langfuse.observation.metadata.raw_chars", str(raw_chars))
+            span.set_attribute("langfuse.observation.metadata.raw_sha256", raw_sha)
+            span.set_attribute(
+                "langfuse.observation.metadata.prompt_chunk_max_chars",
+                str(MAX_CHUNK_CHARS),
+            )
+            tid = trace_id or current_trace_id()
+            artifact_meta: dict[str, Any] | None = None
+            try:
+                artifact_meta = dispatch_artifact(
+                    raw_obj,
+                    kind="retriever",
+                    name=name,
+                    trace_id=tid,
+                    span_id=_span_id_of(span),
+                )
+            except Exception:  # noqa: BLE001 - 二次兜底：artifact 失败不阻断检索
+                artifact_meta = None
+            if isinstance(artifact_meta, dict) and artifact_meta.get("raw_ref"):
+                span.set_attribute(
+                    "langfuse.observation.metadata.raw_ref", str(artifact_meta["raw_ref"])
+                )
+                span.set_attribute(
+                    "langfuse.observation.metadata.artifact_id",
+                    str(artifact_meta.get("artifact_id") or ""),
+                )
+                span.set_attribute("langfuse.observation.metadata.raw_captured", "true")
+            else:
+                span.set_attribute("langfuse.observation.metadata.raw_captured", "false")
         if data:
             span.set_attribute("langfuse.observation.output", json.dumps(data, ensure_ascii=False))
             span.set_attribute(
@@ -180,9 +223,11 @@ async def _retrieve_with_span(
         return data
 
 
-def _spawn(r: RetrieverDef, query: str, trigger: str) -> tuple[str, str, asyncio.Task[Any]]:
+def _spawn(
+    r: RetrieverDef, query: str, trigger: str, *, trace_id: str = ""
+) -> tuple[str, str, asyncio.Task[Any]]:
     task = asyncio.create_task(
-        _retrieve_with_span(r, query, trigger=trigger),
+        _retrieve_with_span(r, query, trigger=trigger, trace_id=trace_id),
         name=f"ragflow-retriever-{r.id}",
     )
     # tool_name 用 title（可读，进 prompt 的 tool_id）；无 title 用 id
@@ -197,7 +242,7 @@ async def _inject_tasks(
         try:
             data = await task
         except Exception as err:  # noqa: BLE001
-            logger.warning(f"[retriever:{rid}] 检索任务异常（忽略）: {err!r}")
+            log_warning(logger, f"retriever:{rid}", f"检索任务异常（忽略）: {err!r}", trace_id=trace_id_for_context(context))
             continue
         if not data:
             continue
@@ -212,13 +257,13 @@ async def _inject_tasks(
                 ),
             )
         except Exception as err:  # noqa: BLE001
-            logger.warning(f"[retriever:{rid}] 注入 tool event 失败（忽略）: {err!r}")
+            log_warning(logger, f"retriever:{rid}", f"注入 tool event 失败（忽略）: {err!r}", trace_id=trace_id_for_context(context))
 
 
 async def on_preparing(
     context: EngineContext,
     payload: Any = None,
-    exc: Optional[Exception] = None,
+    exc: Exception | None = None,
 ) -> EngineHookResult:
     """on_preparing：与准备迭代并行预热本轮 global 检索（query = 最后一条客户消息）。"""
     try:
@@ -229,17 +274,17 @@ async def on_preparing(
         query = _last_customer_query(context)
         if not query:
             return EngineHookResult.CALL_NEXT
-        tasks = [_spawn(r, query, "global") for r in retrievers]
+        tasks = [_spawn(r, query, "global", trace_id=trace_id_for_context(context)) for r in retrievers]
         _pending[context.tracer.trace_id] = (time.time(), tasks)
     except Exception as err:  # noqa: BLE001 - 检索失败不阻断引擎
-        logger.warning(f"[parlant-agent] retrieval.on_preparing 异常（忽略）: {err!r}")
+        log_warning(logger, "retrieval", f"on_preparing 异常（忽略）: {err!r}", trace_id=current_trace_id())
     return EngineHookResult.CALL_NEXT
 
 
 async def on_generating_messages(
     context: EngineContext,
     payload: Any = None,
-    exc: Optional[Exception] = None,
+    exc: Exception | None = None,
 ) -> EngineHookResult:
     """on_generating_messages：await global 结果 + 触发命中 guideline/state 绑定的非 global 检索器并注入。"""
     entry = _pending.pop(context.tracer.trace_id, None)
@@ -252,8 +297,8 @@ async def on_generating_messages(
         if scoped:
             query = _last_customer_query(context)
             if query:
-                tasks = [_spawn(r, query, trigger) for r, trigger in scoped]
+                tasks = [_spawn(r, query, trigger, trace_id=trace_id_for_context(context)) for r, trigger in scoped]
                 await _inject_tasks(context, tasks)
     except Exception as err:  # noqa: BLE001 - 检索失败不阻断引擎
-        logger.warning(f"[parlant-agent] retrieval.on_generating_messages scoped 异常（忽略）: {err!r}")
+        log_warning(logger, "retrieval", f"on_generating_messages scoped 异常（忽略）: {err!r}", trace_id=trace_id_for_context(context))
     return EngineHookResult.CALL_NEXT

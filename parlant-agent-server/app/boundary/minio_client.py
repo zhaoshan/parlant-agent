@@ -76,6 +76,13 @@ class MinioClient:
         finally:
             body.close()
 
+    def delete_object(self, bucket: str, key: str) -> None:
+        """删除单个对象（artifact 过期清理等）；对象不存在不抛错。"""
+        try:
+            self._client.delete_object(Bucket=bucket, Key=key)
+        except ClientError:
+            return
+
     def object_exists(self, bucket: str, key: str) -> bool:
         try:
             self._client.head_object(Bucket=bucket, Key=key)
