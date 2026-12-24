@@ -20,6 +20,8 @@ from typing import Any
 
 import litellm
 import structlog
+
+from app.utils.log_format import current_trace_id, log_debug, log_warning
 from opentelemetry import trace
 
 logger = structlog.get_logger()
@@ -116,7 +118,7 @@ async def run_llm_skill(
             if model:
                 span.set_attribute("gen_ai.request.model", model)
         except Exception as exc:  # noqa: BLE001 - 观测失败不阻断
-            logger.debug(f"[skill-runner:{name}] span 属性写入失败（忽略）: {exc!r}")
+            log_debug(logger, f"skill-runner:{name}", f"span 属性写入失败（忽略）: {exc!r}", trace_id=current_trace_id())
 
         if not model:
             return {
@@ -149,8 +151,8 @@ async def run_llm_skill(
                 span.set_attribute("langfuse.observation.level", "ERROR")
                 span.set_attribute("langfuse.observation.status_message", "timeout")
             except Exception as span_exc:  # noqa: BLE001
-                logger.debug(f"[skill-runner:{name}] span 状态写入失败（忽略）: {span_exc!r}")
-            logger.warning(f"[skill-runner:{name}] LLM 文本型技能超时 {timeout_seconds}s")
+                log_debug(logger, f"skill-runner:{name}", f"span 状态写入失败（忽略）: {span_exc!r}", trace_id=current_trace_id())
+            log_warning(logger, f"skill-runner:{name}", f"LLM 文本型技能超时 {timeout_seconds}s", trace_id=current_trace_id())
             return {
                 "status": "failed",
                 "skill": name,
@@ -163,8 +165,8 @@ async def run_llm_skill(
                 span.set_attribute("langfuse.observation.level", "ERROR")
                 span.set_attribute("langfuse.observation.status_message", f"{type(exc).__name__}: {exc}")
             except Exception as span_exc:  # noqa: BLE001
-                logger.debug(f"[skill-runner:{name}] span 状态写入失败（忽略）: {span_exc!r}")
-            logger.warning(f"[skill-runner:{name}] LLM 文本型技能异常：{type(exc).__name__}: {exc}")
+                log_debug(logger, f"skill-runner:{name}", f"span 状态写入失败（忽略）: {span_exc!r}", trace_id=current_trace_id())
+            log_warning(logger, f"skill-runner:{name}", f"LLM 文本型技能异常：{type(exc).__name__}: {exc}", trace_id=current_trace_id())
             return {
                 "status": "failed",
                 "skill": name,
@@ -188,7 +190,7 @@ async def run_llm_skill(
             if out_tok is not None:
                 span.set_attribute("gen_ai.usage.output_tokens", out_tok)
         except Exception as exc:  # noqa: BLE001
-            logger.debug(f"[skill-runner:{name}] span 输出写入失败（忽略）: {exc!r}")
+            log_debug(logger, f"skill-runner:{name}", f"span 输出写入失败（忽略）: {exc!r}", trace_id=current_trace_id())
         return {
             "status": "ok",
             "skill": name,

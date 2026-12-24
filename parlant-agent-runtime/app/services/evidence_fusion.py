@@ -20,6 +20,7 @@ import structlog
 
 from app.models.definition import AgentDefinition, EvidenceFusionConfig
 from app.services.evidence_normalize import EvidenceItem, normalize_text, normalize_url
+from app.utils.log_format import current_trace_id, log_warning
 
 logger = structlog.get_logger()
 
@@ -97,7 +98,7 @@ def _base_config() -> EvidenceFusionConfig:
     try:
         return EvidenceFusionConfig.model_validate(data)
     except Exception as exc:  # noqa: BLE001 - 非法 env 配置回退默认并告警
-        logger.warning(f"[parlant-agent] evidence_fusion env 配置非法，回退默认：{exc}")
+        log_warning(logger, "evidence-fusion", f"env 配置非法，回退默认：{exc}", trace_id=current_trace_id())
         return EvidenceFusionConfig()
 
 
@@ -116,7 +117,7 @@ def resolve_effective_config(definition: AgentDefinition | None) -> EvidenceFusi
         merged.update(ov)
         return EvidenceFusionConfig.model_validate(merged)
     except Exception as exc:  # noqa: BLE001 - 定义覆盖非法不阻断，回退 base
-        logger.warning(f"[parlant-agent] evidence_fusion 定义配置非法，回退 env/默认：{exc}")
+        log_warning(logger, "evidence-fusion", f"定义配置非法，回退 env/默认：{exc}", trace_id=current_trace_id())
         return base
 
 
@@ -163,10 +164,38 @@ def _merge_item(into: EvidenceItem, other: EvidenceItem) -> None:
         into.meta = {**other.meta, **into.meta}
 
 
-def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
-    """精确去重（URL/规范文本前缀）+ simhash 近重复合并。"""
+MAX_LOG_DETAIL_ITEMS = 50
+CONTENT_PREVIEW_CHARS = 50
+
+
+def item_log_brief(
+    item: EvidenceItem,
+    *,
+    merged_into: str = "",
+    merge_reason: str = "",
+) -> dict[str, Any]:
+    """日志用条目摘要（不记录全文）：content 仅前 50 字符、标题/URL 截断。"""
+    content = " ".join((item.content or "").split())[:CONTENT_PREVIEW_CHARS]
+    out: dict[str, Any] = {
+        "source": item.source,
+        "title": (item.title or "")[:40],
+        "content_preview": content,
+        "url": (item.url or "")[:120],
+        "score": round(item.score, 4) if item.score is not None else None,
+        "sources": list(item.sources or [item.source]),
+    }
+    if merged_into:
+        out["merged_into"] = merged_into
+    if merge_reason:
+        out["merge_reason"] = merge_reason
+    return out
+
+
+def _dedupe_items_with_report(items: list[EvidenceItem]) -> tuple[list[EvidenceItem], list[dict[str, Any]]]:
+    """去重并返回被删条目摘要（精确重复 + simhash 近重复）。"""
     result: list[EvidenceItem] = []
     exact: dict[str, EvidenceItem] = {}
+    removed: list[dict[str, Any]] = []
     for item in items:
         if not item.sources:
             item.sources = [item.source]
@@ -177,6 +206,7 @@ def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
             continue
         existing = exact.get(key)
         if existing is not None:
+            removed.append(item_log_brief(item, merged_into=existing.uid, merge_reason="exact"))
             _merge_item(existing, item)
             continue
         exact[key] = item
@@ -194,6 +224,9 @@ def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
                     dup_idx = idx
                     break
         if dup_idx >= 0:
+            removed.append(
+                item_log_brief(item, merged_into=merged[dup_idx].uid, merge_reason="near_dup")
+            )
             _merge_item(merged[dup_idx], item)
             # 合并后重新计算 simhash
             new_text = _item_text(merged[dup_idx])
@@ -203,7 +236,12 @@ def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
             hashes.append(h)
     for item in merged:
         item.multi_source_count = max(1, len(item.sources))
-    return merged
+    return merged, removed[:MAX_LOG_DETAIL_ITEMS]
+
+
+def dedupe_items(items: list[EvidenceItem]) -> list[EvidenceItem]:
+    """精确去重（URL/规范文本前缀）+ simhash 近重复合并。"""
+    return _dedupe_items_with_report(items)[0]
 
 
 # ---------------------------------------------------------------- embedding 与打分
@@ -236,7 +274,7 @@ async def embed_texts_with_litellm(texts: list[str]) -> list[list[float]] | None
             vectors.append([float(x) for x in emb])
         return vectors if len(vectors) == len(texts) else None
     except Exception as exc:  # noqa: BLE001 - embedding 失败降级
-        logger.warning(f"[parlant-agent] evidence_fusion embedding 不可用（降级）：{type(exc).__name__}: {exc}")
+        log_warning(logger, "evidence-fusion", f"embedding 不可用（降级）：{type(exc).__name__}: {exc}", trace_id=current_trace_id())
         return None
 
 
@@ -288,6 +326,7 @@ def _embedding_text(item: EvidenceItem) -> str:
 class FusionResult:
     status: str  # ok | low_confidence | no_results
     items: list[EvidenceItem] = field(default_factory=list)
+    # candidates_count 保持既有语义 = 去重后候选数；新增分阶段计数便于日志/可观测
     candidates_count: int = 0
     dropped_count: int = 0
     max_score: float | None = None
@@ -295,6 +334,13 @@ class FusionResult:
     warnings: list[str] = field(default_factory=list)
     parse_modes: list[str] = field(default_factory=list)
     input_truncated: bool = False
+    input_count: int = 0
+    deduped_count: int = 0
+    passed_count: int = 0
+    dropped_threshold_count: int = 0
+    dropped_topk_count: int = 0
+    dedupe_removed: list[dict[str, Any]] = field(default_factory=list)
+    dedupe_kept: list[dict[str, Any]] = field(default_factory=list)
 
 
 async def rerank_and_filter(
@@ -307,8 +353,10 @@ async def rerank_and_filter(
     input_truncated: bool = False,
 ) -> FusionResult:
     """去重 → 相关性打分（embedding 可降级）→ 阈值过滤 → top_k。"""
-    deduped = dedupe_items(items)
+    input_count = len(items)
+    deduped, dedupe_removed = _dedupe_items_with_report(items)
     candidates_count = len(deduped)
+    dedupe_kept = [item_log_brief(it) for it in deduped[:MAX_LOG_DETAIL_ITEMS]]
     if candidates_count == 0:
         return FusionResult(
             status="no_results",
@@ -316,6 +364,10 @@ async def rerank_and_filter(
             dropped_count=0,
             parse_modes=list(parse_modes or []),
             input_truncated=input_truncated,
+            input_count=input_count,
+            deduped_count=0,
+            dedupe_removed=dedupe_removed,
+            dedupe_kept=[],
         )
 
     warnings: list[str] = []
@@ -327,7 +379,7 @@ async def rerank_and_filter(
             texts = [query.strip()] + [_embedding_text(it) for it in deduped]
             vectors = await fn(texts)
         except Exception as exc:  # noqa: BLE001 - embedding 异常降级
-            logger.warning(f"[parlant-agent] evidence_fusion embedder 异常（降级）：{exc!r}")
+            log_warning(logger, "evidence-fusion", f"embedder 异常（降级）：{exc!r}", trace_id=current_trace_id())
             vectors = None
         if vectors and len(vectors) == len(texts) and all(len(v) == len(vectors[0]) for v in vectors):
             embeddings_ok = True
@@ -365,9 +417,12 @@ async def rerank_and_filter(
         )
         item.final_score = max(0.0, min(1.0, raw / total_w))
 
-    kept = [it for it in deduped if it.final_score >= config.min_final_score]
-    kept.sort(key=lambda it: it.final_score, reverse=True)
-    kept = kept[: config.top_k]
+    passed = [it for it in deduped if it.final_score >= config.min_final_score]
+    passed.sort(key=lambda it: it.final_score, reverse=True)
+    kept = passed[: config.top_k]
+    passed_count = len(passed)
+    dropped_threshold_count = candidates_count - passed_count
+    dropped_topk_count = passed_count - len(kept)
     dropped_count = candidates_count - len(kept)
     max_score = max((it.final_score for it in deduped), default=None)
     if not kept:
@@ -381,6 +436,13 @@ async def rerank_and_filter(
             warnings=list(dict.fromkeys(warnings)),
             parse_modes=list(parse_modes or []),
             input_truncated=input_truncated,
+            input_count=input_count,
+            deduped_count=candidates_count,
+            passed_count=passed_count,
+            dropped_threshold_count=dropped_threshold_count,
+            dropped_topk_count=dropped_topk_count,
+            dedupe_removed=dedupe_removed,
+            dedupe_kept=dedupe_kept,
         )
     return FusionResult(
         status="ok",
@@ -392,6 +454,13 @@ async def rerank_and_filter(
         warnings=list(dict.fromkeys(warnings)),
         parse_modes=list(parse_modes or []),
         input_truncated=input_truncated,
+        input_count=input_count,
+        deduped_count=candidates_count,
+        passed_count=passed_count,
+        dropped_threshold_count=dropped_threshold_count,
+        dropped_topk_count=dropped_topk_count,
+        dedupe_removed=dedupe_removed,
+        dedupe_kept=dedupe_kept,
     )
 
 

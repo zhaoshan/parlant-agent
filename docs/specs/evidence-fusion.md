@@ -285,6 +285,9 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 - **AC-EVID-13**：WHEN normalizer/打分/LLM 判定任一阶段抛异常，THE SYSTEM SHALL 捕获降级并保证原始对话不中断、原始证据可用。
 - **AC-EVID-14**：WHEN 读取有效融合配置，THE SYSTEM SHALL 按 Agent 定义 > 平台配置（MySQL）> env 默认解析并校验范围；WHEN 平台配置并发更新版本不匹配，THE SYSTEM SHALL 返回 409。
 - **AC-EVID-15**：WHEN 旧版 Agent 定义不含 `evidence_fusion`，THE SYSTEM SHALL 使用默认配置正常加载运行（向后兼容）。
+- **AC-EVID-21**：THE SYSTEM SHALL 统一日志形态为 `时间戳 [level    ] [business] [trace_id] 内容`（trace_id 有则带）；`evidence_fusion` SHALL 为每个来源输出 `source_normalized`（成功/降级均记录）并输出去重详情 `dedupe_removed` / `dedupe_kept`（每条仅含 source/title≤40/content_preview≤50/url≤120/score/sources，合并项含 merged_into/merge_reason），且详情条数上限 50。
+- **AC-EVID-20**：WHEN 技能结果解析降级（JSON 解析失败/契约 pointer 缺失/schema_violation/条目被拒绝/raw_fallback）或技能执行失败被跳过，THE SYSTEM SHALL 输出带 `trace_id` 的 WARNING 日志：`normalize_degraded`（source/kind/parse_mode/items/rejected/truncated/warnings）与 `skipped_events`（reason/status/error_code/截断 error）；WHILE 无合格事件，`skipped` INFO 日志 SHALL 包含 skipped 计数。
+- **AC-EVID-19**：WHEN `evidence_fusion` 处理任意请求，THE SYSTEM SHALL 输出带 `trace_id`（及 session_id/agent_id）的请求级阶段日志：归一化源摘要（source/parse_mode/items/rejected/truncated/warnings）、归一化总数、去重后条数、阈值通过条数、rerank(top_k) 后条数、各阶段丢弃数、融合状态、最终注入条数/字符数/是否截断（`injection_truncated`）与替换事件数；WHERE 配置关闭或无合格事件，THE SYSTEM SHALL 记录带 `trace_id` 的 skipped 日志（含 reason）。
 - **AC-EVID-18**：WHERE 配置了工具结果回传上限（`PARLANT_TOOL_RESULT_MAX_PAYLOAD_KB` / Settings 字段），THE SYSTEM SHALL 在 runtime 启动期（p.Server 装配前）将其写入 Parlant 工具插件客户端常量（默认 512KB，覆盖技能 JSON 256KB 输出上限）；IF 配置非法/缺失，THEN THE SYSTEM SHALL 回退默认 512KB。
 - **AC-EVID-16**：WHEN 通过 Settings 接口更新平台配置，THE SYSTEM SHALL 仅允许具备 `SETTINGS_WRITE` 的调用者，并把 Agent 级配置编辑限制在定义层版本流程内（不写 MySQL 副本）。
 
@@ -298,6 +301,9 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 | 06-07 | `runtime/tests/test_evidence_fusion.py`（公式、权重、降级、阈值、low_confidence/no_results） |
 | 08-10 | `runtime/tests/test_evidence_fusion.py`（去重、多源、数值容差、日期冲突、LLM 批量解析、超时降级） |
 | 11 | `runtime/tests/test_evidence_fusion_hook.py`（hook 顺序、替换/保留、enabled=false） |
+| 19 | `runtime/tests/test_evidence_fusion_hook.py` + `test_evidence_fusion.py`（trace_id 日志/阶段计数/截断标记/跳过日志） |
+| 20 | `runtime/tests/test_evidence_fusion_hook.py`（技能解析降级 warning、失败技能 skipped_events） |
+| 21 | `runtime/tests/test_log_format.py` + `test_evidence_fusion*.py`（统一日志前缀、去重详情与 50 字预览） |
 | 12-13 | `runtime/tests/test_evidence_fusion.py`（span 属性、异常降级） |
 | 14-16 | `server/tests/test_platform_settings.py` + `runtime/tests/test_evidence_config.py`（优先级/校验/409/权限/兼容） |
 

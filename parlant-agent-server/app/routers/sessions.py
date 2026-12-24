@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
@@ -28,6 +29,7 @@ from app.authz import (
     require,
 )
 from app.models import CustomerCreateBody, SessionCreateBody
+from app.utils.log_format import log_warning
 
 sessions_router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 customers_router = APIRouter(prefix="/api/customers", tags=["customers"])
@@ -56,7 +58,7 @@ async def create_customer(
         return await _svc(request).create_customer(
             body.name, body.id, body.metadata, body.tags
         )
-    except Exception as exc:  # noqa: BLE001 - 见 _map_http_error
+    except Exception as exc:
         raise _map_http_error(exc, "创建客户失败") from exc
 
 
@@ -67,7 +69,7 @@ async def list_customers(
 ) -> dict[str, Any]:
     try:
         customers = await _svc(request).list_customers()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _map_http_error(exc, "拉取客户列表失败") from exc
     return {"customers": customers}
 
@@ -92,7 +94,7 @@ async def create_session(
             mode=body.mode,
             variables=body.variables,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _map_http_error(exc, "创建会话失败") from exc
 
 
@@ -151,7 +153,7 @@ async def get_session(
 ) -> dict[str, Any]:
     try:
         return await _svc(request).get_session(session_id)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _map_http_error(exc, "获取会话详情失败") from exc
 
 
@@ -185,7 +187,7 @@ async def post_event(
             meta["user_name"] = user_name
     try:
         return await _svc(request).post_event(session_id, payload)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _map_http_error(exc, "发送事件失败") from exc
 
 
@@ -221,7 +223,7 @@ async def claim_handoff(
         return await _svc(request).claim_handoff(session_id, human_agent_id=ctx.user_id)
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise _map_http_error(exc, "认领失败") from exc
 
 
@@ -320,4 +322,4 @@ async def _maybe_record_frame(service: Any, session_id: str, frame: bytes) -> No
             return
         await service.record_agent_message(session_id, event)
     except Exception as exc:  # noqa: BLE001 - 旁路记录失败不影响 SSE 透传
-        print(f"[api-sessions] 消息记录旁路失败 session={session_id}: {type(exc).__name__} {exc}")
+        log_warning(logging.getLogger(__name__), "api-sessions", f"消息记录旁路失败 session={session_id}: {type(exc).__name__} {exc}")

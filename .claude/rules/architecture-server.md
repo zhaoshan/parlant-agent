@@ -35,9 +35,21 @@ parlant-agent-server/app/
 - API 错误：`HTTPException(detail=str)`；前端 client 取 `detail`；新增状态码需在规则/测试中说明。
 - 新表/新列必须有 ORM 模型 + ensure_schema 迁移 + 测试。
 
+## 日志规范（强制）
+- 统一行格式（`app/main.py` 通过 `UnifiedLogFormatter` 统一时间戳与小写级别；消息由 `app/utils/log_format.py` 补前缀）：
+  ```
+  2026-12-24 10:08:24 [info    ] [business] [trace_id] 具体日志内容
+  ```
+  - `business`：小写 kebab-case，如 `authz`、`skills`、`skill-service`、`session-service`、`api-sessions`、`diagnosis`。
+  - `trace_id`：有请求/链路 trace 时必带；没有 trace 时至少带 `request_id/session_id/agent_id`（按可用字段）；确实均无时可省略 trace bracket。
+  - 统一使用 `app/utils/log_format.py` 的 `log_info/log_warning/log_debug/log_error`；**禁止新增裸 `print` 输出业务/错误日志**。
+- 请求/处理级日志：每个请求/关键操作（技能调用、会话代理/旁路记录、转人工/认领/交还、诊断任务）需可定位（业务标签 + 请求/会话/Agent 标识 + 结果/错误码）。
+- 敏感/大内容约束：禁止打印密钥（api_key/token/MinIO secret/EASTMONEY_APIKEY）、完整请求体/工具原文/PII；需要记录详情时使用白名单摘要并截断（如 `content_preview ≤50`、`error ≤300`），列表设上限（默认 ≤50 条）。
+- 日志异常不影响主链路；日志中统一不打印完整堆栈到响应，错误码与可读 detail 分离。
+
 ## 禁止规则
 - 禁止 web/外部直接访问 runtime；runtime 只能由 server boundary 调用。
 - 禁止在 router 里写业务逻辑/SQL/下游 httpx 调用；禁止绕过 service 直接写定义层。
-- 禁止硬编码 host/port/凭据；禁止在日志/异常中输出密钥/PII。
+- 禁止硬编码 host/port/凭据；禁止在日志/异常中输出密钥/PII；日志格式遵守「日志规范」（`app/utils/log_format.py`）。
 - 禁止异步路由中同步阻塞（requests/同步 boto3/文件大 IO）；禁止无 timeout 的外部请求。
 - 禁止非幂等迁移、破坏已发布版本/草稿状态机、或修改 `is_preset` 保护逻辑。

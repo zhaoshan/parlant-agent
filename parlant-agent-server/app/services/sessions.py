@@ -12,15 +12,21 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
 from app.boundary import RuntimeClient
-from app.repository import AgentDefinitionRepository, SessionMessageRepository, UserSessionRepository
+from app.repository import (
+    AgentDefinitionRepository,
+    SessionMessageRepository,
+    UserSessionRepository,
+)
+from app.utils.log_format import log_info, log_warning
 
 
 class SessionService:
@@ -203,7 +209,7 @@ class SessionService:
                     snapshot[name] = {"value": value, "source": "override"}
             return snapshot or None
         except Exception as exc:  # noqa: BLE001 - 快照失败不阻断建会话
-            print(f"[session-service] 初始变量快照失败 agent={agent_id}: {type(exc).__name__} {exc}")
+            log_warning(logging.getLogger(__name__), "session-service", f"初始变量快照失败 agent={agent_id}: {type(exc).__name__} {exc}")
             return None
 
     # ------------------------------------------------------------ 草稿实例管理
@@ -283,7 +289,7 @@ class SessionService:
         try:
             st = await self._runtime.eval_status(instance_id)
         except Exception as exc:  # noqa: BLE001 - 状态查询失败降级放行，不阻断模拟
-            print(f"[session-service] 评估状态查询失败（降级放行）{instance_id}: {exc}")
+            log_warning(logging.getLogger(__name__), "session-service", f"评估状态查询失败（降级放行）{instance_id}: {exc}")
             return
         if st.get("ready", True):
             return
@@ -330,7 +336,7 @@ class SessionService:
         try:
             await self._runtime.unload_agent(instance_id)
         except Exception as exc:  # noqa: BLE001
-            print(f"[session-service] 卸载草稿实例失败 {instance_id}: {exc}")
+            log_warning(logging.getLogger(__name__), "session-service", f"卸载草稿实例失败 {instance_id}: {exc}")
         finally:
             self._draft_loaded.pop(instance_id, None)
 
@@ -387,14 +393,14 @@ class SessionService:
             await self._runtime.patch_session(session_id, mode="manual")
         # 2) 台账镜像：auto→manual 开新回合（重置认领状态）；已 manual 只镜像不动认领
         await self._repo.set_handoff(session_id, mode="manual", new_episode=not already)
-        print(f"[session-service] 人工转交 session={session_id} actor={actor} reason={reason!r} already={already}")
+        log_info(logging.getLogger(__name__), "session-service", f"人工转交 session={session_id} actor={actor} reason={reason!r} already={already}")
         return {"session_id": session_id, "mode": "manual", "already_manual": already, "reason": reason}
 
     async def return_to_ai(self, session_id: str) -> dict[str, Any]:
         """交还 AI：runtime 切回 auto + 台账写 returned_at（保留 human_agent_id 作处理人记录）。"""
         await self._runtime.patch_session(session_id, mode="auto")
         await self._repo.set_handoff(session_id, mode="auto")
-        print(f"[session-service] 交还 AI session={session_id}")
+        log_info(logging.getLogger(__name__), "session-service", f"交还 AI session={session_id}")
         return {"session_id": session_id, "mode": "auto"}
 
     # ------------------------------------------------------------ 坐席台（M2）
@@ -411,7 +417,7 @@ class SessionService:
                 status_code=409,
                 detail=f"会话已被坐席 {ledger.get('human_agent_id')} 认领",
             )
-        print(f"[session-service] 坐席认领 session={session_id} by={human_agent_id}")
+        log_info(logging.getLogger(__name__), "session-service", f"坐席认领 session={session_id} by={human_agent_id}")
         return {"session_id": session_id, "human_agent_id": human_agent_id, "claimed": True}
 
     async def handoff_queue(
@@ -492,7 +498,7 @@ class SessionService:
             try:
                 await self._repo.touch(
                     session_id,
-                    last_message_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    last_message_at=datetime.now(UTC).replace(tzinfo=None),
                 )
             except Exception as exc:  # noqa: BLE001
                 self._note_ledger_error(session_id, exc)
@@ -725,4 +731,4 @@ class SessionService:
 
     @staticmethod
     def _note_ledger_error(session_id: str, exc: Exception) -> None:
-        print(f"[session-service] 记录失败 session={session_id}: {type(exc).__name__} {exc}")
+        log_warning(logging.getLogger(__name__), "session-service", f"记录失败 session={session_id}: {type(exc).__name__} {exc}")

@@ -275,3 +275,45 @@ async def test_recency_with_published_at_does_not_mix_aware_naive__AC_EVID_06() 
     # delta>0 时有效日期获得 recency 加分，无效日期 recency=0
     assert by["dated"].final_score > by["bad-date"].final_score
     assert by["cn-date"].final_score > by["bad-date"].final_score
+
+
+@pytest.mark.asyncio
+async def test_fusion_stage_counts_for_logging__AC_EVID_19() -> None:
+    items = [
+        _item(uid="high", url="https://ex.test/a", score=0.9),
+        _item(uid="high-dup", url="https://ex.test/a", score=0.9),
+        _item(uid="mid", url="https://ex.test/b", score=0.5),
+        _item(uid="low", url="https://ex.test/c", score=0.1),
+    ]
+    res = await rerank_and_filter(
+        items,
+        "q",
+        _config(use_embedding=False, min_final_score=0.35, top_k=1),
+    )
+    assert res.input_count == 4
+    assert res.deduped_count == 3
+    assert res.passed_count == 2
+    assert len(res.items) == 1
+    assert res.dropped_threshold_count == 1
+    assert res.dropped_topk_count == 1
+    assert res.dropped_count == 2
+
+
+@pytest.mark.asyncio
+async def test_dedupe_detail_preview_limits__AC_EVID_21() -> None:
+    long_content = "很长的正文" * 30
+    items = [
+        _item(uid="a", url="https://ex.test/x", title="标题" * 30, content=long_content, score=0.9),
+        _item(uid="b", url="https://ex.test/x", title="标题" * 30, content=long_content, score=0.8),
+    ]
+    res = await rerank_and_filter(items, "q", _config(use_embedding=False, min_final_score=0.1))
+    assert len(res.dedupe_removed) == 1
+    removed = res.dedupe_removed[0]
+    assert removed["merged_into"] == "a"
+    assert removed["merge_reason"] == "exact"
+    assert len(removed["content_preview"]) <= 50
+    assert removed["content_preview"].startswith("很长的正文")
+    assert len(res.dedupe_kept) == 1
+    kept = res.dedupe_kept[0]
+    assert len(kept["title"]) <= 40
+    assert len(kept["content_preview"]) <= 50

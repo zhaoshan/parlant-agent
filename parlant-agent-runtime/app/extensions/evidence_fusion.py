@@ -32,6 +32,7 @@ from app.services.evidence_normalize import (
     normalize_skill,
     normalize_tavily,
 )
+from app.utils.log_format import log_info, log_warning, trace_id_for_context
 
 logger = structlog.get_logger()
 
@@ -66,6 +67,22 @@ def _classify_event(event: Any) -> tuple[str, str, Any, Any] | None:
     return None
 
 
+def _skip_reason(kind: str, data: Any) -> dict[str, Any]:
+    """被跳过（不参与融合）的来源摘要（用于日志告警；不记录大段业务原文）。"""
+    if not isinstance(data, dict):
+        return {"reason": "non_dict"}
+    status = str(data.get("status") or "")
+    error_code = str(data.get("error_code") or "")
+    error = str(data.get("error") or "")[:300]
+    reason = status or ("tavily_error" if data.get("error") else "failed")
+    out: dict[str, Any] = {"reason": reason}
+    if error_code:
+        out["error_code"] = error_code
+    if error:
+        out["error"] = error
+    return out
+
+
 def _normalize_event(
     kind: str, label: str, data: Any, config_max_items: int
 ) -> tuple[NormalizeResult | None, bool]:
@@ -97,25 +114,51 @@ def _last_query(context: EngineContext) -> str:
         return ""
 
 
+def _trace_id(context: EngineContext) -> str:
+    return trace_id_for_context(context)
+
+
+def _session_id(context: EngineContext) -> str:
+    try:
+        return str(getattr(getattr(context, "session", None), "id", "") or "")
+    except Exception:  # noqa: BLE001 - 上下文缺字段时不阻断
+        return ""
+
+
 async def on_generating_messages(
     context: EngineContext,
     payload: Any = None,
     exc: Exception | None = None,
 ) -> EngineHookResult:
+    trace_id = _trace_id(context)
+    session_id = _session_id(context)
+    query = _last_query(context)
+    started = time.monotonic()
     try:
         agent_id = str(context.agent.id)
         definition = get_runtime().registry.definition(agent_id)
         config = resolve_effective_config(definition)
         if not config.enabled:
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"skipped session_id={session_id} agent_id={agent_id} reason=disabled",
+                trace_id=trace_id,
+            )
             return EngineHookResult.CALL_NEXT
 
         events = list(getattr(context.state, "tool_events", []) or [])
         eligible: list[tuple[int, str, str, NormalizeResult]] = []
+        normalized_summary: list[dict[str, Any]] = []
+        skipped_summary: list[dict[str, Any]] = []
         for idx, event in enumerate(events):
             classified = _classify_event(event)
             if not classified:
                 continue
             kind, label, data, metadata = classified
+            log_source = label
+            if kind == "invoke_skill" and isinstance(data, dict) and data.get("skill"):
+                log_source = f"skill:{data['skill']}"
             if kind == "retriever":
                 rid = str(metadata.get("retriever_id") or "")
                 res = normalize_retriever(data, retriever_id=rid, title=label, source=f"retriever:{label}")
@@ -124,17 +167,74 @@ async def on_generating_messages(
             else:
                 result, ok = _normalize_event(kind, label, data, config.max_items)
             if not ok or result is None:
+                skipped_summary.append(
+                    {"source": log_source, "kind": kind, **_skip_reason(kind, data)}
+                )
                 continue
             eligible.append((idx, kind, label, result))
+            summary = {
+                "source": log_source,
+                "kind": kind,
+                "parse_mode": result.parse_mode,
+                "items": len(result.items),
+                "rejected": result.rejected_count,
+                "truncated": result.truncated,
+                "warnings": result.warnings,
+            }
+            normalized_summary.append(summary)
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"source_normalized session_id={session_id} agent_id={agent_id} source={log_source} "
+                f"kind={kind} parse_mode={result.parse_mode} items={len(result.items)} "
+                f"rejected={result.rejected_count} truncated={result.truncated} "
+                f"warnings={result.warnings}",
+                trace_id=trace_id,
+            )
+            if result.warnings or result.rejected_count > 0:
+                log_warning(
+                    logger,
+                    "evidence-fusion",
+                    f"normalize_degraded session_id={session_id} agent_id={agent_id} source={log_source} "
+                    f"kind={kind} parse_mode={result.parse_mode} items={len(result.items)} "
+                    f"rejected={result.rejected_count} truncated={result.truncated} "
+                    f"warnings={result.warnings}",
+                    trace_id=trace_id,
+                )
+
+        if skipped_summary:
+            log_warning(
+                logger,
+                "evidence-fusion",
+                f"skipped_events session_id={session_id} agent_id={agent_id} "
+                f"events={json.dumps(skipped_summary, ensure_ascii=False)}",
+                trace_id=trace_id,
+            )
 
         if not eligible:
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"skipped session_id={session_id} agent_id={agent_id} "
+                f"reason=no_eligible_events events={len(events)} skipped={len(skipped_summary)}",
+                trace_id=trace_id,
+            )
             return EngineHookResult.CALL_NEXT
 
-        started = time.monotonic()
+        normalized_count = sum(len(r.items) for _i, _k, _l, r in eligible)
+        log_info(
+            logger,
+            "evidence-fusion",
+            f"normalized session_id={session_id} agent_id={agent_id} query={query[:120]!r} "
+            f"events={len(events)} eligible_events={len(eligible)} "
+            f"normalized_count={normalized_count} "
+            f"sources={json.dumps(normalized_summary, ensure_ascii=False)}",
+            trace_id=trace_id,
+        )
+
         tracer = trace.get_tracer("parlant-agent.evidence_fusion")
         with tracer.start_as_current_span("evidence_fusion") as span:
             span.set_attribute("langfuse.observation.type", "span")
-            query = _last_query(context)
             all_items: list[EvidenceItem] = []
             parse_modes: list[str] = []
             warnings: list[str] = []
@@ -152,7 +252,7 @@ async def on_generating_messages(
                     {
                         "query": query,
                         "sources": [label for _i, _k, label, _r in eligible],
-                        "candidates_count": len(all_items),
+                        "normalized_count": normalized_count,
                     },
                     ensure_ascii=False,
                 ),
@@ -165,12 +265,48 @@ async def on_generating_messages(
                 input_truncated=input_truncated,
             )
             fusion_result.warnings = list(dict.fromkeys([*warnings, *fusion_result.warnings]))
+            rerank_kept = len(fusion_result.items)
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"dedupe_removed count={len(fusion_result.dedupe_removed)} "
+                f"items={json.dumps(fusion_result.dedupe_removed, ensure_ascii=False)}",
+                trace_id=trace_id,
+            )
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"dedupe_kept count={len(fusion_result.dedupe_kept)} "
+                f"items={json.dumps(fusion_result.dedupe_kept, ensure_ascii=False)}",
+                trace_id=trace_id,
+            )
+            log_info(
+                logger,
+                "evidence-fusion",
+                f"rerank deduped={fusion_result.deduped_count} "
+                f"threshold_passed={fusion_result.passed_count} rerank_kept={rerank_kept} "
+                f"dropped_threshold={fusion_result.dropped_threshold_count} "
+                f"dropped_topk={fusion_result.dropped_topk_count} dropped={fusion_result.dropped_count} "
+                f"status={fusion_result.status} degraded={fusion_result.degraded} "
+                f"parse_modes={fusion_result.parse_modes} warnings={fusion_result.warnings}",
+                trace_id=trace_id,
+            )
             block = build_fusion_block(fusion_result, config)
+            block_json = json.dumps(block, ensure_ascii=False, separators=(",", ":"))
+            injected_items = len(block.get("items") or []) if isinstance(block.get("items"), list) else 0
+            injection_truncated = bool(block.get("truncated")) or (
+                block.get("status") == "low_confidence"
+                and block.get("reason") == "prompt_budget_exhausted"
+            )
+            injected_chars = len(block_json)
             out_payload = {
                 "status": fusion_result.status,
-                "kept_count": len(fusion_result.items),
+                "kept_count": rerank_kept,
                 "dropped_count": fusion_result.dropped_count,
                 "candidates_count": fusion_result.candidates_count,
+                "injected_items": injected_items,
+                "injection_truncated": injection_truncated,
+                "injection_chars": injected_chars,
                 "items": [
                     {
                         "source": it.source,
@@ -186,9 +322,17 @@ async def on_generating_messages(
             elapsed_ms = round((time.monotonic() - started) * 1000, 1)
             meta = {
                 "status": fusion_result.status,
+                "normalized_count": normalized_count,
                 "candidates": fusion_result.candidates_count,
-                "kept": len(fusion_result.items),
+                "deduped": fusion_result.deduped_count,
+                "threshold_passed": fusion_result.passed_count,
+                "kept": rerank_kept,
                 "dropped": fusion_result.dropped_count,
+                "dropped_threshold": fusion_result.dropped_threshold_count,
+                "dropped_topk": fusion_result.dropped_topk_count,
+                "injected_items": injected_items,
+                "injected_chars": injected_chars,
+                "injection_truncated": injection_truncated,
                 "parse_modes": fusion_result.parse_modes,
                 "degraded": fusion_result.degraded,
                 "warnings": fusion_result.warnings,
@@ -203,8 +347,8 @@ async def on_generating_messages(
 
         # 替换：移除参与融合的原始事件，追加统一 evidence_fusion 事件（失败可恢复）
         original_events = list(events)
+        fused_indices = {i for i, *_ in eligible}
         try:
-            fused_indices = {i for i, *_ in eligible}
             context.state.tool_events[:] = [
                 e for i, e in enumerate(context.state.tool_events) if i not in fused_indices
             ]
@@ -214,15 +358,33 @@ async def on_generating_messages(
                 ToolResult(data={"evidence_fusion": block}, control={"lifespan": "response"}),
             )
         except Exception as inject_exc:  # noqa: BLE001 - 注入失败恢复原始事件
-            logger.warning(f"[parlant-agent] evidence_fusion 注入失败（恢复原始事件）：{inject_exc!r}")
+            log_warning(
+                logger,
+                "evidence-fusion",
+                f"inject_failed session_id={session_id} agent_id={agent_id} error={inject_exc!r}",
+                trace_id=trace_id,
+            )
             context.state.tool_events[:] = original_events
             return EngineHookResult.CALL_NEXT
 
-        logger.info(
-            f"[parlant-agent] evidence_fusion candidates={fusion_result.candidates_count} "
-            f"kept={len(fusion_result.items)} dropped={fusion_result.dropped_count} "
-            f"status={fusion_result.status} degraded={fusion_result.degraded} elapsed_ms={elapsed_ms}"
+        log_info(
+            logger,
+            "evidence-fusion",
+            f"injected session_id={session_id} agent_id={agent_id} status={fusion_result.status} "
+            f"normalized={normalized_count} deduped={fusion_result.deduped_count} "
+            f"threshold_passed={fusion_result.passed_count} rerank_kept={rerank_kept} "
+            f"dropped={fusion_result.dropped_count} injected_items={injected_items} "
+            f"injection_truncated={injection_truncated} injection_chars={injected_chars} "
+            f"replaced_events={len(fused_indices)} degraded={fusion_result.degraded} "
+            f"elapsed_ms={elapsed_ms} parse_modes={fusion_result.parse_modes} "
+            f"warnings={fusion_result.warnings}",
+            trace_id=trace_id,
         )
     except Exception as err:  # noqa: BLE001 - 融合失败不阻断引擎
-        logger.warning(f"[parlant-agent] evidence_fusion hook 异常（忽略，保留原始事件）：{err!r}")
+        log_warning(
+            logger,
+            "evidence-fusion",
+            f"error session_id={session_id} error={err!r}（忽略，保留原始事件）",
+            trace_id=trace_id,
+        )
     return EngineHookResult.CALL_NEXT

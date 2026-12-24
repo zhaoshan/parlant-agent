@@ -56,6 +56,8 @@ class _FakeContext:
             last_customer_message=SimpleNamespace(content=query)
         )
         self.state = _FakeState(events)
+        self.tracer = SimpleNamespace(trace_id="trace-test-1")
+        self.session = SimpleNamespace(id="sess-test-1")
 
     async def add_tool_event(self, tool_id: Any, arguments: dict, result: Any) -> None:
         self.state.tool_events.append(
@@ -285,3 +287,177 @@ async def test_hook_registered_after_retrieval() -> None:
     hooks = await configure_engine_hooks(EngineHooks())
     assert hooks.on_generating_messages[-2] is retrieval_hook
     assert hooks.on_generating_messages[-1] is ef.on_generating_messages
+
+
+class _FakeLogger:
+    def __init__(self) -> None:
+        self.records: list[tuple[str, str]] = []
+
+    def info(self, msg: Any, *args: Any, **kwargs: Any) -> None:
+        self.records.append(("info", str(msg)))
+
+    def warning(self, msg: Any, *args: Any, **kwargs: Any) -> None:
+        self.records.append(("warning", str(msg)))
+
+
+@pytest.mark.asyncio
+async def test_request_logging_with_trace_id_and_pipeline_counts__AC_EVID_19(monkeypatch: Any) -> None:
+    _install(monkeypatch, _definition(enabled=True, use_embedding=False, min_final_score=0.1, top_k=5))
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:tavily_search",
+                {
+                    "results": [
+                        {"title": "相关标题", "content": "相关内容", "url": "https://ex.test/same", "score": 0.9},
+                        {"title": "低分标题", "content": "低分内容", "url": "https://ex.test/low", "score": 0.01},
+                    ]
+                },
+            ),
+            _event(
+                "built-in:行业研报",
+                {
+                    "results": [
+                        {"title": "相关标题", "content": "相关内容", "url": "https://ex.test/same", "score": 0.8}
+                    ]
+                },
+                metadata={"retriever_id": "rtr_1"},
+            ),
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    infos = [msg for lvl, msg in fake_logger.records if lvl == "info"]
+    prefix = "[evidence-fusion] [trace-test-1]"
+    source_infos = [m for m in infos if m.startswith(prefix) and " source_normalized " in m]
+    assert len(source_infos) == 2  # 成功归一化的每个来源都有独立日志（含 skill/retriever/tavily）
+    normalized = next(m for m in infos if m.startswith(prefix) and "] normalized " in m)
+    assert "session_id=sess-test-1" in normalized
+    assert "normalized_count=3" in normalized
+    assert '"source": "tavily_search"' in normalized
+    assert '"items": 2' in normalized
+    assert '"parse_mode": "tavily"' in normalized
+
+    removed = next(m for m in infos if m.startswith(prefix) and "] dedupe_removed " in m)
+    assert "count=1" in removed
+    assert '"merge_reason": "exact"' in removed or '"merge_reason": "near_dup"' in removed
+    assert '"content_preview": "相关内容"' in removed
+    assert "merged_into" in removed
+    kept = next(m for m in infos if m.startswith(prefix) and "] dedupe_kept " in m)
+    assert "count=2" in kept
+    assert '"content_preview"' in kept
+    # 内容详情只节选前 50 字符
+    assert "低分内容" in kept and len(kept) < 4000
+
+    rerank = next(m for m in infos if m.startswith(prefix) and "] rerank " in m)
+    assert "deduped=2" in rerank
+    assert "threshold_passed=1" in rerank
+    assert "rerank_kept=1" in rerank
+    assert "dropped_threshold=1" in rerank
+    assert "dropped_topk=0" in rerank
+    injected = next(m for m in infos if m.startswith(prefix) and "] injected " in m)
+    assert "normalized=3" in injected
+    assert "deduped=2" in injected
+    assert "threshold_passed=1" in injected
+    assert "rerank_kept=1" in injected
+    assert "injected_items=1" in injected
+    assert "injection_truncated=False" in injected
+    assert "replaced_events=2" in injected
+
+
+@pytest.mark.asyncio
+async def test_request_logging_for_skipped_requests__AC_EVID_19(monkeypatch: Any) -> None:
+    _install(monkeypatch, _definition(enabled=False))
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    ctx = _FakeContext([])
+    await ef.on_generating_messages(cast(Any, ctx))
+    msg = next(m for _l, m in fake_logger.records if " skipped " in m)
+    assert msg.startswith("[evidence-fusion] [trace-test-1]") and "reason=disabled" in msg
+
+    _install(monkeypatch, _definition(enabled=True, use_embedding=False))
+    fake_logger2 = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger2)
+    ctx2 = _FakeContext([])
+    await ef.on_generating_messages(cast(Any, ctx2))
+    msg2 = next(m for _l, m in fake_logger2.records if " skipped " in m)
+    assert msg2.startswith("[evidence-fusion] [trace-test-1]") and "reason=no_eligible_events" in msg2
+
+
+@pytest.mark.asyncio
+async def test_request_logging_records_injection_truncated__AC_EVID_19(monkeypatch: Any) -> None:
+    _install(
+        monkeypatch,
+        _definition(
+            enabled=True,
+            use_embedding=False,
+            min_final_score=0.1,
+            top_k=6,
+            max_item_chars=100,
+            max_prompt_chars=1000,
+        ),
+    )
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    results = [
+        {
+            "title": f"标题{i}",
+            "content": "长内容" * 200 + str(i),
+            "url": f"https://ex.test/{i}",
+            "score": 0.9 - i * 0.01,
+        }
+        for i in range(8)
+    ]
+    ctx = _FakeContext([_event("built-in:tavily_search", {"results": results})])
+    await ef.on_generating_messages(cast(Any, ctx))
+    injected = next(m for _l, m in fake_logger.records if "] injected " in m)
+    assert injected.startswith("[evidence-fusion] [trace-test-1]")
+    assert "injection_truncated=True" in injected
+    assert "injected_items=" in injected and "injection_chars=" in injected
+    fused = next(
+        e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert block.get("truncated") is True
+
+
+@pytest.mark.asyncio
+async def test_skill_parse_degraded_and_failed_skill_logs__AC_EVID_20(monkeypatch: Any) -> None:
+    _install(monkeypatch, _definition(enabled=True, use_embedding=False, min_final_score=0.1))
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:invoke_skill",
+                {
+                    "status": "ok",
+                    "skill": "broken_json_skill",
+                    "output": "第一段结果说明\n\n第二段结果说明",
+                    "output_contract": {"format": "json"},
+                },
+            ),
+            _event(
+                "built-in:invoke_skill",
+                {
+                    "status": "failed",
+                    "skill": "timeout_skill",
+                    "error_code": "SKILL_TIMEOUT",
+                    "error": "技能执行超时（30s）",
+                },
+            ),
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    warnings = [msg for lvl, msg in fake_logger.records if lvl == "warning"]
+    degraded = next(m for m in warnings if "] normalize_degraded " in m)
+    assert degraded.startswith("[evidence-fusion] [trace-test-1]")
+    assert "source=skill:broken_json_skill" in degraded
+    assert "parse_mode=text" in degraded
+    assert "json_parse_failed" in degraded
+    skipped = next(m for m in warnings if "] skipped_events " in m)
+    assert skipped.startswith("[evidence-fusion] [trace-test-1]")
+    assert "timeout_skill" in skipped
+    assert "SKILL_TIMEOUT" in skipped
+    assert "技能执行超时" in skipped

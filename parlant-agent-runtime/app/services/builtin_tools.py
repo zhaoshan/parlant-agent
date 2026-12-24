@@ -21,6 +21,9 @@ import os
 from typing import Any
 
 import parlant.sdk as p
+import structlog
+
+from app.utils.log_format import current_trace_id, log_info
 
 # runtime 容器注入（agent_loader.load 时调用），供 variable_update 写变量存储
 _container: Any = None
@@ -77,9 +80,25 @@ def clear_agent_tool_configs(agent_id: str) -> None:
         _tool_configs.pop(key, None)
 
 
+_logger = structlog.get_logger()
+
+
+def _tool_trace_id() -> str:
+    """工具调用期的 trace_id：优先当前 EntityContext（同进程插件服务端已恢复），其次 OTel span。"""
+    tid = ""
+    try:
+        from parlant.core.engines.alpha.entity_context import EntityContext
+
+        ctx = EntityContext.get()
+        tid = str(getattr(getattr(ctx, "tracer", None), "trace_id", "") or "")
+    except Exception:  # noqa: BLE001 - 取 trace_id 失败不阻断
+        tid = ""
+    return tid or current_trace_id()
+
+
 def _log(msg: str) -> None:
-    """内置工具调用日志（print 直出 runtime 终端，便于验证）。"""
-    print(f"[builtin-tools] {msg}", flush=True)
+    """内置工具调用日志（统一格式：时间戳/级别 + [builtin-tools] + [trace_id]）。"""
+    log_info(_logger, "builtin-tools", msg, trace_id=_tool_trace_id())
 
 
 def _ctx(context: p.ToolContext) -> str:

@@ -7,6 +7,7 @@ server 下载到临时目录 → 运行 `scripts/*.py` 子进程（超时 / 输�
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 
 from app.routers.internal.agents import require_internal_token
 from app.services.skills import ERR_INTERNAL, SkillError
+from app.utils.log_format import log_warning
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
@@ -36,7 +38,7 @@ async def invoke_skill(body: SkillInvokeBody, request: Request) -> Any:
             content={"detail": exc.detail, "error_code": exc.error_code},
         )
     except Exception as exc:  # noqa: BLE001 - 不让内部堆栈泄漏到 runtime/LLM
-        print(f"[skills] invoke 内部错误：{type(exc).__name__}: {exc}")
+        log_warning(logging.getLogger(__name__), "skills", f"invoke 内部错误：{type(exc).__name__}: {exc}")
         return JSONResponse(
             status_code=500,
             content={"detail": "技能执行内部错误", "error_code": ERR_INTERNAL},

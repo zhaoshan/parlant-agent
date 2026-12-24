@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +21,7 @@ from starlette.requests import Request
 
 from app.authz.errors import AuthError
 from app.authz.provider import AuthProvider
+from app.utils.log_format import log_info
 
 # 显式白名单（避免对 /docs、/health 误拦；/api 其余默认保护）
 PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
@@ -63,11 +65,13 @@ class AuthzMiddleware:
             return
         # 登录态请求日志：打印 claims 翻译出的用户/租户/角色/权限（含 dev 模式占位身份）。
         # 只打 ctx 字段、**不打原始 token**（避免凭据进日志）。
-        print(
-            f"[authz] 已认证 {scope.get('method', '?')} {path} "
+        log_info(
+            logging.getLogger(__name__),
+            "authz",
+            f"已认证 {scope.get('method', '?')} {path} "
             f"user={ctx.user_id} tenant={ctx.tenant_id} "
             f"membership={ctx.membership_id or '-'} roles={sorted(ctx.roles)} "
-            f"permissions={sorted(ctx.permissions)}"
+            f"permissions={sorted(ctx.permissions)}",
         )
         # 共享已认证上下文：端点经 request.state 读取（Starlette Request.state 即 scope["state"]）
         scope.setdefault("state", {})["auth_context"] = ctx

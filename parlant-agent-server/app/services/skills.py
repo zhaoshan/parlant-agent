@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -45,6 +46,7 @@ from app.services.skill_contract import (
     resolve_output_contract,
     run_contract_samples,
 )
+from app.utils.log_format import log_warning
 
 # zip 安全上限
 MAX_ZIP_BYTES = 10 * 1024 * 1024  # 上传 zip 原始大小
@@ -724,7 +726,7 @@ class SkillService:
                 ERR_PREFLIGHT_FAILED,
             )
         if preflight["warnings"]:
-            print(f"[skill-service] 预检告警 {name}: {'；'.join(preflight['warnings'])}")
+            log_warning(logging.getLogger(__name__), "skill-service", f"预检告警 {name}: {'；'.join(preflight['warnings'])}")
 
         existing = await self._repo.get_by_name(name)
         if existing and existing.get("is_preset") and source != SOURCE_PRESET:
@@ -1014,6 +1016,6 @@ class SkillService:
             await self._delete_prefix(f"{skill_id}/")
         except SkillError as exc:
             # 对象存储暂时不可用不阻止删元数据（MinIO 恢复后可清孤儿对象）
-            print(f"[skill-service] 删除 MinIO 对象失败（继续删元数据）{skill_id}: {exc.detail}")
+            log_warning(logging.getLogger(__name__), "skill-service", f"删除 MinIO 对象失败（继续删元数据）{skill_id}: {exc.detail}")
         await self._repo.delete(skill_id)
         return {"deleted": True, "skill_id": skill_id}
