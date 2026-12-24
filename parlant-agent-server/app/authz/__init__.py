@@ -21,6 +21,7 @@ from app.authz.permissions import (
     SESSION_READ,
     SESSION_SEND,
     SETTINGS_READ,
+    SETTINGS_WRITE,
     TRACE_READ,
 )
 from app.authz.provider import AuthProvider, get_auth_provider
@@ -35,6 +36,7 @@ __all__ = [
     "SESSION_READ",
     "SESSION_SEND",
     "SETTINGS_READ",
+    "SETTINGS_WRITE",
     "TRACE_READ",
     "AuthProvider",
     "AuthorizationContext",

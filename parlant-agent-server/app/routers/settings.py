@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
-from app.authz import SETTINGS_READ, AuthorizationContext, require
+from app.authz import SETTINGS_READ, SETTINGS_WRITE, AuthorizationContext, require
 from app.config import get_settings
+from app.services.platform_settings import PlatformSettingError
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -33,6 +35,8 @@ async def settings(
         runtime = await _runtime(request).runtime_info()
     except Exception:  # noqa: BLE001 - runtime 未启动/网络问题，降级为未达
         runtime_unreachable = True
+    svc = getattr(request.app.state, "platform_settings_service", None)
+    platform_settings = await svc.list_all() if svc is not None else {}
     return {
         "runtime": runtime,
         "runtime_unreachable": runtime_unreachable,
@@ -42,4 +46,31 @@ async def settings(
             ),
             "base_url": cfg.langfuse_base_url,
         },
+        "platform_settings": platform_settings,
     }
+
+
+class PlatformSettingUpdateBody(BaseModel):
+    value: dict[str, Any]
+    version: int | None = Field(default=None, ge=0)
+
+
+@router.put("/{key}")
+async def update_platform_setting(
+    key: str,
+    body: PlatformSettingUpdateBody,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(SETTINGS_WRITE)),
+) -> dict[str, Any]:
+    """更新平台配置（乐观锁 version；版本不匹配返回 409）。"""
+    svc = request.app.state.platform_settings_service
+    try:
+        row = await svc.update(
+            key,
+            body.value,
+            expected_version=body.version,
+            operator=ctx.user_id,
+        )
+    except PlatformSettingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return row

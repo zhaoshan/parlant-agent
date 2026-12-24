@@ -101,6 +101,12 @@ def _install(monkeypatch: Any, definition: Any, tracer: _FakeTracer | None = Non
             return definition
 
     monkeypatch.setattr(ef, "get_runtime", lambda: SimpleNamespace(registry=_Registry()))
+    from app.services.evidence_fusion import resolve_effective_config as _resolve_sync
+
+    async def _resolve_async(defn: Any) -> Any:
+        return _resolve_sync(defn)
+
+    monkeypatch.setattr(ef, "resolve_effective_config_async", _resolve_async)
     tr = tracer or _FakeTracer()
     monkeypatch.setattr(ef, "trace", SimpleNamespace(get_tracer=lambda _name: tr))
     # 隔离环境变量
@@ -461,3 +467,246 @@ async def test_skill_parse_degraded_and_failed_skill_logs__AC_EVID_20(monkeypatc
     assert "timeout_skill" in skipped
     assert "SKILL_TIMEOUT" in skipped
     assert "技能执行超时" in skipped
+
+
+@pytest.mark.asyncio
+async def test_logging_and_span_include_substage_timings__AC_EVID_22(monkeypatch: Any) -> None:
+    tracer = _install(monkeypatch, _definition(enabled=True, use_embedding=False, min_final_score=0.1))
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:tavily_search",
+                {"results": [{"title": "t", "content": "c", "url": "https://ex.test/1", "score": 0.9}]},
+            )
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    span = tracer.spans[0]
+    meta = json.loads(span.attrs["langfuse.observation.metadata"])
+    for key in ("normalization_ms", "dedupe_ms", "embedding_ms", "scoring_ms", "block_ms"):
+        assert key in meta and isinstance(meta[key], (int, float)) and meta[key] >= 0
+    rerank = next(m for _l, m in fake_logger.records if "] rerank " in m)
+    for key in ("dedupe_ms=", "embedding_ms=", "scoring_ms="):
+        assert key in rerank
+    injected = next(m for _l, m in fake_logger.records if "] injected " in m)
+    for key in (
+        "normalization_ms=",
+        "dedupe_ms=",
+        "embedding_ms=",
+        "scoring_ms=",
+        "block_ms=",
+        "inject_ms=",
+        "total_elapsed_ms=",
+    ):
+        assert key in injected
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_default_off_does_not_call__AC_EVID_10(monkeypatch: Any) -> None:
+    tracer = _install(
+        monkeypatch,
+        _definition(enabled=True, use_embedding=False, min_final_score=0.1, use_llm_judge=False),
+    )
+    from app.services import evidence_judge
+
+    async def should_not_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("use_llm_judge=false 不应调用 LLM")
+
+    monkeypatch.setattr(evidence_judge, "judge_conflicts", should_not_call)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:tavily_search",
+                {
+                    "results": [
+                        {"title": "A", "content": "value 1", "url": "https://ex.test/a", "score": 0.9},
+                        {"title": "B", "content": "value 2", "url": "https://ex.test/b", "score": 0.8},
+                    ]
+                },
+            )
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    fused = next(
+        e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert block["status"] == "ok"
+    meta = json.loads(tracer.spans[0].attrs["langfuse.observation.metadata"])
+    assert meta["conflicts"] == 0
+    assert meta["llm_judge_called"] is False
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_conflict_injects_directive__AC_EVID_09(monkeypatch: Any) -> None:
+    tracer = _install(
+        monkeypatch,
+        _definition(enabled=True, use_embedding=False, min_final_score=0.1, use_llm_judge=True),
+    )
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    from app.services import evidence_judge
+    from app.services.evidence_judge import ConflictJudgeResult
+
+    async def fake_judge(items: Any, query: str, config: Any, **kwargs: Any) -> ConflictJudgeResult:
+        return ConflictJudgeResult(
+            conflicts=[
+                {
+                    "claim": "2026Q3 营收",
+                    "sources": [
+                        {"item_id": 1, "source": "tavily_search", "value": "value 1"},
+                        {"item_id": 2, "source": "tavily_search", "value": "value 2"},
+                    ],
+                }
+            ],
+            rejected_count=1,
+            called=True,
+            elapsed_ms=12.5,
+        )
+
+    monkeypatch.setattr(evidence_judge, "judge_conflicts", fake_judge)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:tavily_search",
+                {
+                    "results": [
+                        {"title": "A", "content": "value 1", "url": "https://ex.test/a", "score": 0.9},
+                        {"title": "B", "content": "value 2", "url": "https://ex.test/b", "score": 0.8},
+                    ]
+                },
+            )
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    fused = next(
+        e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert block["status"] == "conflict"
+    assert block["evidence_conflict"] is True
+    assert "多个数据源数据矛盾" in block["directive"]
+    assert block["conflicts"][0]["claim"] == "2026Q3 营收"
+    assert len(block["items"]) == 2
+    meta = json.loads(tracer.spans[0].attrs["langfuse.observation.metadata"])
+    assert meta["conflicts"] == 1
+    assert meta["conflict_rejected"] == 1
+    assert meta["llm_judge_called"] is True
+    assert meta["llm_judge_ms"] == 12.5
+    injected = next(m for _l, m in fake_logger.records if "] injected " in m)
+    assert "conflicts=1" in injected
+    assert "llm_judge_called=True" in injected
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_fallback_keeps_ok_and_logs_warning__AC_EVID_10(monkeypatch: Any) -> None:
+    _install(
+        monkeypatch,
+        _definition(enabled=True, use_embedding=False, min_final_score=0.1, use_llm_judge=True),
+    )
+    fake_logger = _FakeLogger()
+    monkeypatch.setattr(ef, "logger", fake_logger)
+    from app.services import evidence_judge
+    from app.services.evidence_judge import ConflictJudgeResult
+
+    async def fake_judge(*args: Any, **kwargs: Any) -> ConflictJudgeResult:
+        return ConflictJudgeResult(called=True, fallback_reason="timeout", elapsed_ms=8.0)
+
+    monkeypatch.setattr(evidence_judge, "judge_conflicts", fake_judge)
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:tavily_search",
+                {
+                    "results": [
+                        {"title": "A", "content": "value 1", "url": "https://ex.test/a", "score": 0.9},
+                        {"title": "B", "content": "value 2", "url": "https://ex.test/b", "score": 0.8},
+                    ]
+                },
+            )
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    fused = next(
+        e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert block["status"] == "ok"
+    warnings = [m for lvl, m in fake_logger.records if lvl == "warning"]
+    fb = next(m for m in warnings if "llm_judge_fallback" in m)
+    assert fb.startswith("[evidence-fusion] [trace-test-1]")
+    assert "reason=timeout" in fb
+
+
+@pytest.mark.asyncio
+async def test_remote_tool_evidence_included_in_fusion__AC_EVID_23(monkeypatch: Any) -> None:
+    _install(monkeypatch, _definition(enabled=True, use_embedding=False, min_final_score=0.1, top_k=5))
+    ctx = _FakeContext(
+        [
+            _event(
+                "built-in:custom_company_lookup",
+                {"results": [{"title": "远程工具结果", "content": "自定义工具正文", "url": "https://ex.test/r1"}]},
+            ),
+            _event("built-in:variable_update", {"status": "ok"}),
+        ]
+    )
+    await ef.on_generating_messages(cast(Any, ctx))
+    kinds = [e.data["tool_calls"][0]["tool_id"] for e in ctx.state.tool_events]
+    assert "built-in:evidence_fusion" in kinds
+    assert "built-in:variable_update" in kinds
+    fused = next(
+        e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert block["status"] == "ok"
+    assert block["items"][0]["source"] == "tool:custom_company_lookup"
+
+
+@pytest.mark.asyncio
+async def test_llm_rerank_default_off_and_enabled_reorders__AC_EVID_23(monkeypatch: Any) -> None:
+    from app.services import evidence_judge
+    from app.services.evidence_judge import RerankJudgeResult
+
+    async def should_not_call(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("use_llm_rerank=false 不应调用")
+
+    _install(
+        monkeypatch,
+        _definition(enabled=True, use_embedding=False, min_final_score=0.1, use_llm_rerank=False),
+    )
+    monkeypatch.setattr(evidence_judge, "rerank_with_llm", should_not_call)
+    events = [
+        _event(
+            "built-in:tavily_search",
+            {
+                "results": [
+                    {"title": "A", "content": "value 1", "url": "https://ex.test/a", "score": 0.9},
+                    {"title": "B", "content": "value 2", "url": "https://ex.test/b", "score": 0.8},
+                ]
+            },
+        )
+    ]
+    ctx = _FakeContext(events)
+    await ef.on_generating_messages(cast(Any, ctx))
+
+    tracer = _install(
+        monkeypatch,
+        _definition(enabled=True, use_embedding=False, min_final_score=0.1, use_llm_rerank=True),
+    )
+
+    async def rerank(items: Any, query: str, config: Any, **kwargs: Any) -> RerankJudgeResult:
+        return RerankJudgeResult(scores={1: 0.0, 2: 1.0}, called=True, elapsed_ms=7.5)
+
+    monkeypatch.setattr(evidence_judge, "rerank_with_llm", rerank)
+    ctx2 = _FakeContext(events)
+    await ef.on_generating_messages(cast(Any, ctx2))
+    fused = next(
+        e for e in ctx2.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
+    )
+    block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
+    assert [it["title"] for it in block["items"]] == ["B", "A"]
+    meta = json.loads(tracer.spans[0].attrs["langfuse.observation.metadata"])
+    assert meta["llm_rerank_called"] is True
+    assert meta["llm_rerank_ms"] == 7.5

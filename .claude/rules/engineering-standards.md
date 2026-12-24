@@ -52,5 +52,38 @@
 - 新 API/关键业务流程需有可定位日志或指标（耗时、队列长度、失败原因）；前端关键失败态记录但不泄露敏感信息。
 - 观测代码不得成为主链路单点：观测失败静默降级（`try/except` + 必要 noqa），不得影响响应正确性。
 
-## 8. 交付门禁（Stop hook）
+## 8. 性能规范（阶段耗时与问答全链路预算）
+
+> 性能是功能的一部分：任何新功能（工具/检索器/技能/融合/中间件/前端）在设计与交付前必须评估其对「一轮问答全链路」的耗时影响，并在日志/span 中带 `*_ms` 阶段计时。不得以“功能正常”作为交付标准。
+
+### 8.1 硬性要求
+- **外部调用批量与超时**：LLM/embedding/检索/工具/HTTP 必须显式 timeout + 有界重试/降级；同类多条输入必须批量请求（禁止在请求路径逐条调用 N 次外部服务）。
+- **请求路径零阻塞**：非关键路径工作（artifact 上传、日志落盘、指标上报、通知、统计）必须异步/后台且失败仅告警；禁止在请求路径同步写大对象、同步 boto3/文件/网络 IO。
+- **可降级**：embedding/LLM/检索/artifact 失败或超时必须降级（仍返回答案/证据/跳过），并记录 `degraded`/warning（带 trace_id）；不得因观测/优化组件拖垮主链路。
+- **缓存**：重复的 embedding/检索/配置拉取允许使用带 TTL 或内容哈希的缓存；进程内缓存只能做加速层，正确性状态仍以 DB/Mongo 为准。
+- **禁止回归**：新功能不得让已测基准显著退化；涉及问答链路的变更需记录基线（p50/p95）并更新本规范/验收测试中的预算断言或人工复核记录。
+
+### 8.2 阶段时间预算（默认基线，可配置但不得静默放宽）
+
+| 阶段 | 目标（正常） | 告警阈值 | 硬超时/降级 |
+|---|---|---|---|
+| 普通 API（非下游） | p95 ≤ 300ms | p95 > 800ms | 请求超时按 Settings |
+| DB/Mongo 单次查询 | p95 ≤ 50ms | p95 > 200ms | 按客户端 timeout |
+| 工具调用（内置/remote/技能） | p95 ≤ 5s（外部服务） | > 8s | 工具 timeout（技能 30s / 文本技能 60s） |
+| RAGFlow 检索 | p95 ≤ 3s | > 6s | retriever timeout（默认 30s，配置优先） |
+| evidence_fusion 确定性阶段（归一化+去重+打分+证据块+注入） | p95 ≤ 100ms | > 300ms | 不得阻塞 |
+| embedding 批量（≤20 条，单次调用） | p95 ≤ 3.5s | > 5s | timeout 10s，超时降权重重归一化降级；需同步评估 `min_final_score` |
+| LLM 冲突判定（阶段 2，可选，单次批量） | p95 ≤ 6s | > 8s | timeout 8s，降级为不判冲突（`ok`） |
+| artifact 原文上传（后台异步） | 后台 p95 ≤ 5s | 失败/超时 > 10s | 不占问答路径；失败仅 WARNING |
+| 一轮问答端到端（SSE 首响 → 最终回复） | p95 ≤ 15s | p95 > 20s / p99 > 30s | 各外部调用超时上限兜底 |
+
+> 基线参考（2026-12-24 实测）：20 条文本 embedding（`nemotron-3.5-embed-1b`）warm 2.75~3.07s、首次冷调用 12.16s；`evidence_fusion` 总耗时 2.8~5.7s 主要由 embedding 外部调用决定。embedding/LLM 慢请求必须降级并告警，禁止在等待中无界重试。
+
+### 8.3 计时与观测要求
+- 每个新阶段必须记录 `*_ms` 耗时（结构化日志 + Langfuse span metadata，带 `trace_id`）；`evidence_fusion` 已记录 `normalization_ms / dedupe_ms / embedding_ms / scoring_ms / block_ms / inject_ms / elapsed_ms`。
+- 外部调用 span 必须包含 input/output（有界预览+artifact 引用）与耗时/错误级别；失败/降级必须可计数（`degraded`、`warnings`、`error_code`）。
+- 性能预算的自动化测试应验证「计时字段存在/非负/超时降级路径」；不在单测中硬断言真实外部时延以免抖动。
+- 上线前按 `.claude/rules/observability-release.md` 检查指标采集、监控看板与告警。
+
+## 9. 交付门禁（Stop hook）
 `.claude/hooks/stop-delivery-gate.sh` 在每次收尾时自动检查：lint、类型检查（TS/Python）、SAST（bandit + 自定义策略）、secret 扫描、测试文件与 AC 引用约束、受限测试执行。失败会把原因返回给 Claude 要求修复；可使用 `/quality-gate` 手动跑全量、`/security-scan` 跑 SAST+SCA。**不得通过删除测试/改小规则来绕过门禁**；规则调整需同步更新本文件与验收说明。

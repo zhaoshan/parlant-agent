@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     trace_artifact_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     tool_span_preview_chars: int = Field(default=8000, ge=500, le=200000)
 
+    # 平台配置（MySQL platform_settings，经 server 内部端点拉取；TTL 缓存仅加速）
+    platform_config_cache_ttl_seconds: float = Field(default=30.0, ge=1.0, le=600.0)
+    platform_config_fetch_timeout_seconds: float = Field(default=1.0, ge=0.1, le=10.0)
+
     # 评估模型护栏（2026-11 评估管线加固）：on=评估缓存 miss 且当前 LITELLM_PROVIDER_MODEL_NAME
     # 不在验证名单（env EVAL_PROVEN_MODEL_MARKERS，逗号分隔，缺省 SiliconFlow DeepSeek-V4-Flash）时
     # 拒绝评估（blocked）——SDK 单 NLP 服务、plumbing 级"评估/对话双模型"不可行，故 fail-closed：

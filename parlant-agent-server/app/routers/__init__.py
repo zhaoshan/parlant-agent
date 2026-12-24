@@ -17,6 +17,7 @@ from app.routers.internal import (
     internal_agents_router,
     internal_artifacts_router,
     internal_sessions_router,
+    internal_settings_router,
     internal_skills_router,
 )
 from app.routers.sessions import customers_router, handoff_router, sessions_router
@@ -35,6 +36,7 @@ __all__ = [
     "internal_agents_router",
     "internal_artifacts_router",
     "internal_sessions_router",
+    "internal_settings_router",
     "internal_skills_router",
     "me_router",
     "sessions_router",

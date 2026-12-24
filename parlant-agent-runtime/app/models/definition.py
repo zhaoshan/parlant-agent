@@ -213,6 +213,8 @@ class EvidenceFusionConfig(_Base):
     max_item_chars: int = 600
     max_prompt_chars: int = 12000
     llm_timeout_seconds: float = 8.0
+    llm_max_items: int = 12
+    max_conflicts: int = 5
 
     @field_validator("min_final_score", "conflict_tolerance")
     @classmethod
@@ -256,6 +258,20 @@ class EvidenceFusionConfig(_Base):
     def _llm_timeout(cls, v: float) -> float:
         if not (1.0 <= v <= 60.0):
             raise ValueError("llm_timeout_seconds 必须在 [1, 60] 内")
+        return v
+
+    @field_validator("llm_max_items")
+    @classmethod
+    def _llm_max_items(cls, v: int) -> int:
+        if not (2 <= v <= 30):
+            raise ValueError("llm_max_items 必须在 [2, 30] 内")
+        return v
+
+    @field_validator("max_conflicts")
+    @classmethod
+    def _max_conflicts(cls, v: int) -> int:
+        if not (1 <= v <= 20):
+            raise ValueError("max_conflicts 必须在 [1, 20] 内")
         return v
 
     @field_validator("weights")

@@ -613,6 +613,48 @@ def normalize_retriever(
     return res
 
 
+def normalize_generic_tool(data: Any, *, source: str, max_items: int = 30) -> NormalizeResult:
+    """remote/自定义工具结果适配：尝试结构化 JSON 拆条，否则文本切块/raw fallback。"""
+    if data is None:
+        return NormalizeResult(parse_mode="remote_tool")
+    uid_prefix = hashlib.blake2b(source.encode("utf-8"), digest_size=3).hexdigest()
+    uid_prefix = f"{source}:{uid_prefix}"
+    if isinstance(data, str):
+        parsed = parse_json_output(data)
+        if parsed is None:
+            res = _text_chunks(data, source=source, uid_prefix=uid_prefix, max_items=max_items)
+            res.parse_mode = "remote_tool"
+            return res
+        data = parsed
+    res = _generic_items(data, source=source, uid_prefix=uid_prefix, max_items=max_items)
+    res.parse_mode = "remote_tool"
+    if not res.items:
+        text = serialize_for_fallback(data)
+        res = NormalizeResult(
+            items=[
+                EvidenceItem(
+                    source=source,
+                    content=text[:MAX_SAFE_FIELD_CHARS],
+                    uid=f"{uid_prefix}:raw",
+                    sources=[source],
+                )
+            ]
+            if text
+            else [],
+            parse_mode="remote_tool",
+            truncated=True,
+            warnings=["raw_fallback"],
+        )
+    return res
+
+
+def serialize_for_fallback(data: Any) -> str:
+    try:
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
+    except Exception:  # noqa: BLE001
+        return str(data)
+
+
 def normalize_skill(data: Any, *, max_items: int = 30, source: str | None = None) -> NormalizeResult:
     """invoke_skill ToolResult.data 适配（仅 status=ok 参与；失败返回 skipped）。"""
     if not isinstance(data, dict):

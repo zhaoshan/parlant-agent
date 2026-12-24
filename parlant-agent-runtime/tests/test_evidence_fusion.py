@@ -317,3 +317,19 @@ async def test_dedupe_detail_preview_limits__AC_EVID_21() -> None:
     kept = res.dedupe_kept[0]
     assert len(kept["title"]) <= 40
     assert len(kept["content_preview"]) <= 50
+
+
+@pytest.mark.asyncio
+async def test_fusion_substage_timing_fields__AC_EVID_22() -> None:
+    import asyncio
+
+    async def slow_embedder(texts: list[str]) -> list[list[float]] | None:
+        await asyncio.sleep(0.02)
+        return [[1.0, 0.0] for _ in texts]
+
+    items = [_item(uid="a", score=0.8), _item(uid="b", score=0.6)]
+    res = await rerank_and_filter(items, "q", _config(min_final_score=0.1), embedder=slow_embedder)
+    assert res.status == "ok"
+    assert res.dedupe_ms >= 0
+    assert res.embedding_ms >= 15  # 含 sleep(0.02)
+    assert res.scoring_ms >= 0

@@ -19,15 +19,16 @@ from parlant.core.engines.alpha.engine_context import EngineContext
 from parlant.core.engines.alpha.hooks import EngineHookResult
 from parlant.core.tools import ToolId, ToolResult
 
-from app.services import get_runtime
+from app.services import evidence_judge, get_runtime
 from app.services.evidence_fusion import (
     build_fusion_block,
     rerank_and_filter,
-    resolve_effective_config,
+    resolve_effective_config_async,
 )
 from app.services.evidence_normalize import (
     EvidenceItem,
     NormalizeResult,
+    normalize_generic_tool,
     normalize_retriever,
     normalize_skill,
     normalize_tavily,
@@ -35,6 +36,16 @@ from app.services.evidence_normalize import (
 from app.utils.log_format import log_info, log_warning, trace_id_for_context
 
 logger = structlog.get_logger()
+
+# 非证据型内置工具（不参与证据融合）
+_IGNORED_TOOL_NAMES = frozenset(
+    {
+        "journey_node_counter",
+        "variable_update",
+        "transfer_to_human",
+        "evidence_fusion",
+    }
+)
 
 
 def _event_calls(event: Any) -> list[dict[str, Any]]:
@@ -64,6 +75,10 @@ def _classify_event(event: Any) -> tuple[str, str, Any, Any] | None:
             return ("retriever", tool_name or rid, data, metadata)
         if tool_name in ("tavily_search", "invoke_skill"):
             return (tool_name, tool_name, data, metadata)
+        if tool_name in _IGNORED_TOOL_NAMES:
+            return None
+        # remote/其他自定义工具：通用结果归一化纳入融合
+        return ("remote_tool", tool_name, data, metadata)
     return None
 
 
@@ -103,6 +118,12 @@ def _normalize_event(
         if res.parse_mode == "skipped":
             return None, False
         return res, True
+    if kind == "remote_tool":
+        if isinstance(data, dict) and data.get("error"):
+            return None, False
+        return normalize_generic_tool(
+            data, source=f"tool:{label}", max_items=config_max_items
+        ), True
     return None, False
 
 
@@ -137,7 +158,7 @@ async def on_generating_messages(
     try:
         agent_id = str(context.agent.id)
         definition = get_runtime().registry.definition(agent_id)
-        config = resolve_effective_config(definition)
+        config = await resolve_effective_config_async(definition)
         if not config.enabled:
             log_info(
                 logger,
@@ -159,6 +180,8 @@ async def on_generating_messages(
             log_source = label
             if kind == "invoke_skill" and isinstance(data, dict) and data.get("skill"):
                 log_source = f"skill:{data['skill']}"
+            elif kind == "remote_tool":
+                log_source = f"tool:{label}"
             if kind == "retriever":
                 rid = str(metadata.get("retriever_id") or "")
                 res = normalize_retriever(data, retriever_id=rid, title=label, source=f"retriever:{label}")
@@ -222,12 +245,13 @@ async def on_generating_messages(
             return EngineHookResult.CALL_NEXT
 
         normalized_count = sum(len(r.items) for _i, _k, _l, r in eligible)
+        normalization_ms = round((time.monotonic() - started) * 1000, 2)
         log_info(
             logger,
             "evidence-fusion",
             f"normalized session_id={session_id} agent_id={agent_id} query={query[:120]!r} "
             f"events={len(events)} eligible_events={len(eligible)} "
-            f"normalized_count={normalized_count} "
+            f"normalized_count={normalized_count} normalization_ms={normalization_ms} "
             f"sources={json.dumps(normalized_summary, ensure_ascii=False)}",
             trace_id=trace_id,
         )
@@ -266,6 +290,70 @@ async def on_generating_messages(
             )
             fusion_result.warnings = list(dict.fromkeys([*warnings, *fusion_result.warnings]))
             rerank_kept = len(fusion_result.items)
+            if config.use_llm_rerank and fusion_result.status == "ok" and rerank_kept >= 2:
+                rerank_result = await evidence_judge.rerank_with_llm(
+                    fusion_result.items, query, config
+                )
+                fusion_result.llm_rerank_called = rerank_result.called
+                fusion_result.llm_rerank_ms = rerank_result.elapsed_ms
+                fusion_result.llm_rerank_fallback = rerank_result.fallback_reason
+                if rerank_result.scores:
+                    for idx, item in enumerate(fusion_result.items, 1):
+                        if idx in rerank_result.scores:
+                            blended = 0.5 * item.final_score + 0.5 * rerank_result.scores[idx]
+                            item.final_score = round(max(0.0, min(1.0, blended)), 6)
+                    fusion_result.items.sort(key=lambda it: it.final_score, reverse=True)
+                if rerank_result.fallback_reason:
+                    log_warning(
+                        logger,
+                        "evidence-fusion",
+                        f"llm_rerank_fallback session_id={session_id} agent_id={agent_id} "
+                        f"reason={rerank_result.fallback_reason} "
+                        f"elapsed_ms={rerank_result.elapsed_ms} "
+                        f"rejected={rerank_result.rejected_count}",
+                        trace_id=trace_id,
+                    )
+                else:
+                    log_info(
+                        logger,
+                        "evidence-fusion",
+                        f"llm_rerank session_id={session_id} agent_id={agent_id} "
+                        f"called=True scored={len(rerank_result.scores)} "
+                        f"rejected={rerank_result.rejected_count} "
+                        f"elapsed_ms={rerank_result.elapsed_ms}",
+                        trace_id=trace_id,
+                    )
+            if config.use_llm_judge and fusion_result.status == "ok" and rerank_kept >= 2:
+                judge_result = await evidence_judge.judge_conflicts(
+                    fusion_result.items, query, config
+                )
+                fusion_result.llm_judge_called = judge_result.called
+                fusion_result.llm_judge_ms = judge_result.elapsed_ms
+                fusion_result.conflict_rejected = judge_result.rejected_count
+                fusion_result.llm_judge_fallback = judge_result.fallback_reason
+                fusion_result.conflicts = judge_result.conflicts
+                if judge_result.conflicts:
+                    fusion_result.status = "conflict"
+                if judge_result.fallback_reason:
+                    log_warning(
+                        logger,
+                        "evidence-fusion",
+                        f"llm_judge_fallback session_id={session_id} agent_id={agent_id} "
+                        f"reason={judge_result.fallback_reason} "
+                        f"elapsed_ms={judge_result.elapsed_ms} "
+                        f"rejected={judge_result.rejected_count}",
+                        trace_id=trace_id,
+                    )
+                else:
+                    log_info(
+                        logger,
+                        "evidence-fusion",
+                        f"llm_judge session_id={session_id} agent_id={agent_id} "
+                        f"called=True conflicts={len(judge_result.conflicts)} "
+                        f"rejected={judge_result.rejected_count} "
+                        f"elapsed_ms={judge_result.elapsed_ms}",
+                        trace_id=trace_id,
+                    )
             log_info(
                 logger,
                 "evidence-fusion",
@@ -287,10 +375,13 @@ async def on_generating_messages(
                 f"threshold_passed={fusion_result.passed_count} rerank_kept={rerank_kept} "
                 f"dropped_threshold={fusion_result.dropped_threshold_count} "
                 f"dropped_topk={fusion_result.dropped_topk_count} dropped={fusion_result.dropped_count} "
+                f"dedupe_ms={fusion_result.dedupe_ms} embedding_ms={fusion_result.embedding_ms} "
+                f"scoring_ms={fusion_result.scoring_ms} "
                 f"status={fusion_result.status} degraded={fusion_result.degraded} "
                 f"parse_modes={fusion_result.parse_modes} warnings={fusion_result.warnings}",
                 trace_id=trace_id,
             )
+            block_t0 = time.monotonic()
             block = build_fusion_block(fusion_result, config)
             block_json = json.dumps(block, ensure_ascii=False, separators=(",", ":"))
             injected_items = len(block.get("items") or []) if isinstance(block.get("items"), list) else 0
@@ -299,8 +390,10 @@ async def on_generating_messages(
                 and block.get("reason") == "prompt_budget_exhausted"
             )
             injected_chars = len(block_json)
+            block_ms = round((time.monotonic() - block_t0) * 1000, 2)
             out_payload = {
                 "status": fusion_result.status,
+                "conflict_count": len(fusion_result.conflicts),
                 "kept_count": rerank_kept,
                 "dropped_count": fusion_result.dropped_count,
                 "candidates_count": fusion_result.candidates_count,
@@ -333,10 +426,23 @@ async def on_generating_messages(
                 "injected_items": injected_items,
                 "injected_chars": injected_chars,
                 "injection_truncated": injection_truncated,
+                "conflicts": len(fusion_result.conflicts),
+                "conflict_rejected": fusion_result.conflict_rejected,
+                "llm_judge_called": fusion_result.llm_judge_called,
+                "llm_judge_ms": fusion_result.llm_judge_ms,
+                "llm_judge_fallback": fusion_result.llm_judge_fallback,
+                "llm_rerank_called": fusion_result.llm_rerank_called,
+                "llm_rerank_ms": fusion_result.llm_rerank_ms,
+                "llm_rerank_fallback": fusion_result.llm_rerank_fallback,
                 "parse_modes": fusion_result.parse_modes,
                 "degraded": fusion_result.degraded,
                 "warnings": fusion_result.warnings,
                 "elapsed_ms": elapsed_ms,
+                "normalization_ms": normalization_ms,
+                "dedupe_ms": fusion_result.dedupe_ms,
+                "embedding_ms": fusion_result.embedding_ms,
+                "scoring_ms": fusion_result.scoring_ms,
+                "block_ms": block_ms,
                 "enabled": config.enabled,
                 "min_final_score": config.min_final_score,
                 "top_k": config.top_k,
@@ -348,6 +454,7 @@ async def on_generating_messages(
         # 替换：移除参与融合的原始事件，追加统一 evidence_fusion 事件（失败可恢复）
         original_events = list(events)
         fused_indices = {i for i, *_ in eligible}
+        inject_t0 = time.monotonic()
         try:
             context.state.tool_events[:] = [
                 e for i, e in enumerate(context.state.tool_events) if i not in fused_indices
@@ -361,12 +468,15 @@ async def on_generating_messages(
             log_warning(
                 logger,
                 "evidence-fusion",
-                f"inject_failed session_id={session_id} agent_id={agent_id} error={inject_exc!r}",
+                f"inject_failed session_id={session_id} agent_id={agent_id} "
+                f"inject_ms={round((time.monotonic() - inject_t0) * 1000, 2)} error={inject_exc!r}",
                 trace_id=trace_id,
             )
             context.state.tool_events[:] = original_events
             return EngineHookResult.CALL_NEXT
 
+        inject_ms = round((time.monotonic() - inject_t0) * 1000, 2)
+        total_elapsed_ms = round((time.monotonic() - started) * 1000, 2)
         log_info(
             logger,
             "evidence-fusion",
@@ -376,7 +486,19 @@ async def on_generating_messages(
             f"dropped={fusion_result.dropped_count} injected_items={injected_items} "
             f"injection_truncated={injection_truncated} injection_chars={injected_chars} "
             f"replaced_events={len(fused_indices)} degraded={fusion_result.degraded} "
-            f"elapsed_ms={elapsed_ms} parse_modes={fusion_result.parse_modes} "
+            f"normalization_ms={normalization_ms} dedupe_ms={fusion_result.dedupe_ms} "
+            f"embedding_ms={fusion_result.embedding_ms} scoring_ms={fusion_result.scoring_ms} "
+            f"block_ms={block_ms} inject_ms={inject_ms} elapsed_ms={elapsed_ms} "
+            f"total_elapsed_ms={total_elapsed_ms} "
+            f"conflicts={len(fusion_result.conflicts)} "
+            f"conflict_rejected={fusion_result.conflict_rejected} "
+            f"llm_judge_called={fusion_result.llm_judge_called} "
+            f"llm_judge_ms={fusion_result.llm_judge_ms} "
+            f"llm_judge_fallback={fusion_result.llm_judge_fallback} "
+            f"llm_rerank_called={fusion_result.llm_rerank_called} "
+            f"llm_rerank_ms={fusion_result.llm_rerank_ms} "
+            f"llm_rerank_fallback={fusion_result.llm_rerank_fallback} "
+            f"parse_modes={fusion_result.parse_modes} "
             f"warnings={fusion_result.warnings}",
             trace_id=trace_id,
         )

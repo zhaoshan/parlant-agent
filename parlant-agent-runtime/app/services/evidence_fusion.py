@@ -11,11 +11,13 @@ import json
 import math
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import structlog
 
 from app.models.definition import AgentDefinition, EvidenceFusionConfig
@@ -33,6 +35,10 @@ LOW_CONFIDENCE_DIRECTIVE = (
 NO_RESULTS_DIRECTIVE = (
     "未检索到相关资料，回答应说明暂未查到相关数据并建议用户核实或转人工，"
     "不得凭模型记忆编造具体数据。"
+)
+CONFLICT_DIRECTIVE = (
+    "多个数据源数据矛盾，回答时必须说明存在分歧并建议用户核实，"
+    "不得将单一数值/结论作为确定事实。"
 )
 
 
@@ -73,6 +79,8 @@ def _env_config_dict() -> dict[str, Any]:
         "max_item_chars": ("EVIDENCE_FUSION_MAX_ITEM_CHARS", _env_int),
         "max_prompt_chars": ("EVIDENCE_FUSION_MAX_PROMPT_CHARS", _env_int),
         "llm_timeout_seconds": ("EVIDENCE_FUSION_LLM_TIMEOUT_SECONDS", _env_float),
+        "llm_max_items": ("EVIDENCE_FUSION_LLM_MAX_ITEMS", _env_int),
+        "max_conflicts": ("EVIDENCE_FUSION_MAX_CONFLICTS", _env_int),
     }
     for key, (env_name, parser) in mapping.items():
         val = parser(env_name)
@@ -102,23 +110,95 @@ def _base_config() -> EvidenceFusionConfig:
         return EvidenceFusionConfig()
 
 
-def resolve_effective_config(definition: AgentDefinition | None) -> EvidenceFusionConfig:
-    """有效配置：Agent 定义覆盖 > env > 默认（平台配置阶段2接入）。"""
-    base = _base_config()
-    override = getattr(definition, "evidence_fusion", None) if definition is not None else None
-    if override is None:
+def _apply_config_override(
+    base: EvidenceFusionConfig, override: dict[str, Any] | None, *, source: str
+) -> EvidenceFusionConfig:
+    if not isinstance(override, dict) or not override:
         return base
     try:
         merged = base.model_dump()
-        ov = override.model_dump(exclude_unset=True)
+        known = set(EvidenceFusionConfig.model_fields)
+        ov = {k: v for k, v in override.items() if k in known}
+        if not ov:
+            return base
         if "weights" in ov and isinstance(ov["weights"], dict):
             merged["weights"] = {**merged.get("weights", {}), **ov["weights"]}
             ov = {k: v for k, v in ov.items() if k != "weights"}
         merged.update(ov)
         return EvidenceFusionConfig.model_validate(merged)
-    except Exception as exc:  # noqa: BLE001 - 定义覆盖非法不阻断，回退 base
-        log_warning(logger, "evidence-fusion", f"定义配置非法，回退 env/默认：{exc}", trace_id=current_trace_id())
+    except Exception as exc:  # noqa: BLE001 - 单层覆盖非法不阻断，忽略该层
+        log_warning(
+            logger,
+            "evidence-fusion",
+            f"{source} 配置非法，忽略该层覆盖：{exc}",
+            trace_id=current_trace_id(),
+        )
         return base
+
+
+def resolve_effective_config(
+    definition: AgentDefinition | None,
+    platform_config: dict[str, Any] | None = None,
+) -> EvidenceFusionConfig:
+    """有效配置优先级：Agent 定义 > 平台配置（MySQL）> env > 默认。"""
+    cfg = _apply_config_override(_base_config(), platform_config, source="平台")
+    override = getattr(definition, "evidence_fusion", None) if definition is not None else None
+    if override is not None:
+        cfg = _apply_config_override(cfg, override.model_dump(exclude_unset=True), source="定义")
+    return cfg
+
+
+# 平台配置 TTL 缓存（进程内仅加速；真值在 MySQL；失败回退旧缓存/env）
+_platform_config_cache: dict[str, Any] = {"value": {}, "fetched_at": 0.0}
+
+
+def clear_platform_config_cache() -> None:
+    _platform_config_cache["value"] = {}
+    _platform_config_cache["fetched_at"] = 0.0
+
+
+async def fetch_platform_config(*, force: bool = False) -> dict[str, Any]:
+    """拉取 server 平台配置（evidence_fusion）；TTL 缓存，失败回退旧缓存，不抛异常。"""
+    try:
+        from app.config import get_settings
+
+        settings = get_settings()
+    except Exception:  # noqa: BLE001 - 配置异常回退空
+        return {}
+    now = time.monotonic()
+    ttl = float(getattr(settings, "platform_config_cache_ttl_seconds", 30.0) or 30.0)
+    cached_at = float(_platform_config_cache.get("fetched_at") or 0.0)
+    if not force and cached_at > 0 and now - cached_at < ttl:
+        return dict(_platform_config_cache.get("value") or {})
+    url = f"{settings.server_base_url}/api/internal/settings/evidence_fusion"
+    headers: dict[str, str] = {}
+    if settings.internal_token:
+        headers["X-Internal-Token"] = settings.internal_token
+    timeout = float(getattr(settings, "platform_config_fetch_timeout_seconds", 1.0) or 1.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+            resp = await client.get(url, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        value = data.get("value") if isinstance(data, dict) else {}
+        if not isinstance(value, dict):
+            value = {}
+        _platform_config_cache["value"] = value
+        _platform_config_cache["fetched_at"] = time.monotonic()
+        return dict(value)
+    except Exception as exc:  # noqa: BLE001 - 平台配置失败回退旧缓存/env
+        log_warning(
+            logger,
+            "evidence-fusion",
+            f"平台配置拉取失败（回退缓存/env）：{type(exc).__name__}: {exc}",
+            trace_id=current_trace_id(),
+        )
+        return dict(_platform_config_cache.get("value") or {})
+
+
+async def resolve_effective_config_async(definition: AgentDefinition | None) -> EvidenceFusionConfig:
+    platform = await fetch_platform_config()
+    return resolve_effective_config(definition, platform)
 
 
 # ---------------------------------------------------------------- 去重
@@ -324,7 +404,7 @@ def _embedding_text(item: EvidenceItem) -> str:
 
 @dataclass
 class FusionResult:
-    status: str  # ok | low_confidence | no_results
+    status: str  # ok | low_confidence | no_results | conflict
     items: list[EvidenceItem] = field(default_factory=list)
     # candidates_count 保持既有语义 = 去重后候选数；新增分阶段计数便于日志/可观测
     candidates_count: int = 0
@@ -341,6 +421,17 @@ class FusionResult:
     dropped_topk_count: int = 0
     dedupe_removed: list[dict[str, Any]] = field(default_factory=list)
     dedupe_kept: list[dict[str, Any]] = field(default_factory=list)
+    dedupe_ms: float = 0.0
+    embedding_ms: float = 0.0
+    scoring_ms: float = 0.0
+    conflicts: list[dict[str, Any]] = field(default_factory=list)
+    conflict_rejected: int = 0
+    llm_judge_called: bool = False
+    llm_judge_ms: float = 0.0
+    llm_judge_fallback: str = ""
+    llm_rerank_called: bool = False
+    llm_rerank_ms: float = 0.0
+    llm_rerank_fallback: str = ""
 
 
 async def rerank_and_filter(
@@ -354,7 +445,9 @@ async def rerank_and_filter(
 ) -> FusionResult:
     """去重 → 相关性打分（embedding 可降级）→ 阈值过滤 → top_k。"""
     input_count = len(items)
+    dedupe_t0 = time.monotonic()
     deduped, dedupe_removed = _dedupe_items_with_report(items)
+    dedupe_ms = round((time.monotonic() - dedupe_t0) * 1000, 2)
     candidates_count = len(deduped)
     dedupe_kept = [item_log_brief(it) for it in deduped[:MAX_LOG_DETAIL_ITEMS]]
     if candidates_count == 0:
@@ -368,11 +461,13 @@ async def rerank_and_filter(
             deduped_count=0,
             dedupe_removed=dedupe_removed,
             dedupe_kept=[],
+            dedupe_ms=dedupe_ms,
         )
 
     warnings: list[str] = []
     embeddings_ok = False
     sims: list[float] = [0.0] * candidates_count
+    embedding_t0 = time.monotonic()
     if config.use_embedding and query.strip():
         fn = embedder or embed_texts_with_litellm
         try:
@@ -389,6 +484,7 @@ async def rerank_and_filter(
             warnings.append("embedding_unavailable")
     elif config.use_embedding:
         warnings.append("embedding_skipped_no_query")
+    embedding_ms = round((time.monotonic() - embedding_t0) * 1000, 2)
 
     degraded = config.use_embedding and not embeddings_ok
     w = config.weights
@@ -403,6 +499,7 @@ async def rerank_and_filter(
         weights = {"alpha": 1.0, "beta": 0.0, "gamma": 0.0, "delta": 0.0}
         total_w = 1.0
 
+    scoring_t0 = time.monotonic()
     for idx, item in enumerate(deduped):
         source_score = item.score if item.score is not None else 0.5
         if item.score is None:
@@ -424,6 +521,7 @@ async def rerank_and_filter(
     dropped_threshold_count = candidates_count - passed_count
     dropped_topk_count = passed_count - len(kept)
     dropped_count = candidates_count - len(kept)
+    scoring_ms = round((time.monotonic() - scoring_t0) * 1000, 2)
     max_score = max((it.final_score for it in deduped), default=None)
     if not kept:
         return FusionResult(
@@ -443,6 +541,9 @@ async def rerank_and_filter(
             dropped_topk_count=dropped_topk_count,
             dedupe_removed=dedupe_removed,
             dedupe_kept=dedupe_kept,
+            dedupe_ms=dedupe_ms,
+            embedding_ms=embedding_ms,
+            scoring_ms=scoring_ms,
         )
     return FusionResult(
         status="ok",
@@ -461,7 +562,14 @@ async def rerank_and_filter(
         dropped_topk_count=dropped_topk_count,
         dedupe_removed=dedupe_removed,
         dedupe_kept=dedupe_kept,
+        dedupe_ms=dedupe_ms,
+        embedding_ms=embedding_ms,
+        scoring_ms=scoring_ms,
     )
+
+
+def _compact_len(obj: dict[str, Any]) -> int:
+    return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
 
 
 def build_fusion_block(
@@ -491,6 +599,61 @@ def build_fusion_block(
 
     public_items = [it.to_public_dict(config.max_item_chars) for it in result.items]
     truncated = bool(result.input_truncated)
+
+    if result.status == "conflict":
+        conflicts_payload = [
+            {
+                "claim": str(c.get("claim") or ""),
+                "values": [
+                    {
+                        "source": str(src.get("source") or ""),
+                        "value": str(src.get("value") or ""),
+                    }
+                    for src in (c.get("sources") or [])
+                    if isinstance(src, dict)
+                ],
+            }
+            for c in result.conflicts[: config.max_conflicts]
+        ]
+        trimmed_items = list(public_items)
+        for _ in range(12):
+            block_c: dict[str, Any] = {
+                "schema_version": 1,
+                "status": "conflict",
+                "evidence_conflict": True,
+                "conflicts": conflicts_payload,
+                "items": trimmed_items,
+                "dropped_count": result.dropped_count,
+                "directive": CONFLICT_DIRECTIVE,
+            }
+            if truncated or any(x.get("truncated") for x in trimmed_items):
+                block_c["truncated"] = True
+            if _compact_len(block_c) <= config.max_prompt_chars:
+                return block_c
+            if len(trimmed_items) > 1:
+                trimmed_items.pop()
+                truncated = True
+                continue
+            if trimmed_items:
+                item = dict(trimmed_items[0])
+                for key in ("content", "title", "url"):
+                    val = str(item.get(key) or "")
+                    if val and _compact_len(block_c) > config.max_prompt_chars:
+                        item[key] = val[: max(20, len(val) // 2)] + "…"
+                        item["truncated"] = True
+                        block_c["items"] = [item]
+                trimmed_items = [item]
+                truncated = True
+                continue
+            break
+        return {
+            "schema_version": 1,
+            "status": "conflict",
+            "evidence_conflict": True,
+            "conflicts": conflicts_payload,
+            "items": [],
+            "directive": CONFLICT_DIRECTIVE,
+        }
 
     def _compact(block_obj: dict[str, Any]) -> int:
         return len(json.dumps(block_obj, ensure_ascii=False, separators=(",", ":")))

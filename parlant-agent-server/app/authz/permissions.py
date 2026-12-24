@@ -16,6 +16,7 @@ SESSION_SEND = "session:send"      # 建会话/发事件/关/删会话
 CUSTOMER_MANAGE = "customer:manage"  # 客户管理
 TRACE_READ = "trace:read"          # 观测链路历史
 SETTINGS_READ = "settings:read"    # 平台设置查看
+SETTINGS_WRITE = "settings:write"  # 平台设置修改（evidence_fusion 等）
 
 ALL_PERMISSIONS = frozenset(
     {
@@ -28,5 +29,6 @@ ALL_PERMISSIONS = frozenset(
         CUSTOMER_MANAGE,
         TRACE_READ,
         SETTINGS_READ,
+        SETTINGS_WRITE,
     }
 )

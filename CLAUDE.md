@@ -97,6 +97,7 @@ parlant-agent/
 - `engineering-standards.md`：边界条件、错误处理、多副本部署、业务并发、安全、兼容性、可观测性统一要求 + 交付门禁说明。
 - `architecture-runtime.md` / `architecture-server.md` / `architecture-web.md`（path-scoped）：各子应用目录结构、分层边界、接口契约、禁止规则。
 - `api-contracts.md`（path-scoped）：定义 schema / REST / SSE / 鉴权 / 工具与检索器结果契约。
+- `observability-release.md`：上线前可观测性检查（指标采集 / 监控看板 / 告警 / 开源 APM 选型 / 发布就绪清单；当前可暂不实现但发布前必须评估）。
 
 ### Hooks（`.claude/settings.json` → `.claude/hooks/`）
 - `PreToolUse(Bash)` → `pre-bash-guard.sh`：拦截危险命令（rm -rf 根、force push main、`curl|sh`、git add .env）。

@@ -50,6 +50,7 @@ from app.middleware.widget_cors import WidgetCorsMiddleware
 from app.repository import (
     AgentDefinitionRepository,
     JourneyLayoutRepository,
+    PlatformSettingRepository,
     SessionDiagnosisRepository,
     SessionMessageRepository,
     SkillRepository,
@@ -67,6 +68,7 @@ from app.routers import (
     internal_agents_router,
     internal_artifacts_router,
     internal_sessions_router,
+    internal_settings_router,
     internal_skills_router,
     me_router,
     sessions_router,
@@ -77,6 +79,7 @@ from app.routers import (
 )
 from app.routers.widget import widget_admin_router, widget_public_router
 from app.services import AgentDefinitionService, DiagnosisService, SessionService, SkillService
+from app.services.platform_settings import PlatformSettingsService
 from app.services.trace_artifacts import TraceArtifactService
 
 
@@ -105,6 +108,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await diagnosis_repo.ensure_schema()
     trace_artifact_repo = TraceArtifactRepository(mysql)
     await trace_artifact_repo.ensure_schema()
+    platform_setting_repo = PlatformSettingRepository(mysql)
+    await platform_setting_repo.ensure_schema()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -189,6 +194,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.diagnosis_service = diagnosis_service
     app.state.trace_artifact_repository = trace_artifact_repo
     app.state.trace_artifact_service = trace_artifact_service
+    app.state.platform_setting_repository = platform_setting_repo
+    app.state.platform_settings_service = PlatformSettingsService(platform_setting_repo)
     yield
     await mongo.close()
     await mysql.close()
@@ -234,6 +241,7 @@ def create_app() -> FastAPI:
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
     app.include_router(internal_skills_router)
+    app.include_router(internal_settings_router)
     app.include_router(internal_artifacts_router)
     # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）
     app.include_router(widget_public_router)

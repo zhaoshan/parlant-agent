@@ -1,6 +1,8 @@
 # 证据归一化 · Rerank · 多信源融合实现方案（evidence-fusion）
 
-> 实施状态：**阶段 1 已实现**（2026-12-23）——server 技能输出契约（JSON Schema/adapter/sample 预检、采集层结构化截断）、runtime 归一化/去重/确定性打分过滤/注入替换/span/配置/测试；阶段 2（冲突判定/LLM 批量判定/MySQL 平台配置）与阶段 3（Settings UI 等）待实施。
+> 实施状态：**阶段 1 已实现**（2026-12-23）——server 技能输出契约（JSON Schema/adapter/sample 预检、采集层结构化截断）、runtime 归一化/去重/确定性打分过滤/注入替换/span/配置/测试。
+> **阶段 2 已实现（2026-12-24，默认关闭 `use_llm_judge=false`）**：取消通用文本确定性冲突判定；实现 **LLM 单次批量语义冲突判定 + 代码回查校验**（`use_llm_judge` 默认 false；失败/超时/非法 JSON 降级为 `ok`）；实现 MySQL `platform_settings`（乐观锁 version/409/`SETTINGS_WRITE`）+ runtime 拉取 TTL 缓存 + 优先级 Agent 定义 > 平台配置 > env。
+> **阶段 3 已实现（2026-12-24）**：Settings 页「平台配置 / Agent 配置（草稿）」两部分 UI；技能详情输出契约编辑 + 试运行解析预览；可选 LLM reranker（`use_llm_rerank=false` 默认关闭）；remote 工具结果纳入通用归一化/融合。
 
 > 目标：对 `tavily_search`、RAGFlow 检索器（global / guideline / journey state）、`invoke_skill` 三类结果统一做
 > **归一化 → 相关性打分/过滤/去重 → 多信源融合与冲突判定 → 注入 LLM**，去掉低相关结果、综合多信源取高置信结论，
@@ -171,28 +173,53 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 
 ## 5. 多信源融合与冲突判定
 
-### 5.1 确定性判定（先做，覆盖数值/日期/名称）
+### 5.1 确定性冲突判定（已取消，不纳入阶段 2）
 
-- 批量规则抽取（毫秒级，无 LLM）：数值+单位/百分比、日期（ISO/中文日期归一）、主体名称/代码（从 item 文本/title/meta）。
-- 对同指标/同实体跨源数值：相对差 ≤ `conflict_tolerance`（默认 0.005，即 0.5%）→ 一致；否则 conflict。
-- 日期/名称规范化后不一致 → conflict（看上下文可归为不同主体则不算）。
-- 一致时：取 `final_score` 最高（并列时多源命中数高者）的结果为主证据，其他作为佐证附注（保留来源）。
+**结论：不对自由文本做确定性的数值/日期/名称冲突判定。**
 
-### 5.2 语义判定（可选 LLM 单次批量调用）
+- 通用证据只有 `title/content/url/date/score`，从大段文本中通常抽不到稳定、明确的
+  `(subject, metric, period, unit, event_type)` claim key；不同条目的数值/日期差异往往只是
+  **不同事件、不同报告期、不同口径或不同主体**，直接比较会产生大量误报冲突；
+- 技能一般也不会声明 `subject/metric/period/unit/value` 这类结构化 claim 字段，基于结构化字段的
+  确定性冲突覆盖率为 0；
+- 因此阶段 2 **不实施**“规则抽取数值/日期 → 同 key 比较 → conflict”的确定性层；`conflict_tolerance`
+  等字段仅保留为未来结构化数据源/显式 claim 协议演进的预留配置，当前不参与冲突判定；
+- 未来仅当出现明确的结构化 claim 协议（例如技能 `output_contract` 显式声明指标字段）时，才可考虑
+  增加“同 key 比较”的确定性校验作为补充，且必须有明确 subject/metric/period/unit 才允许比较，字段缺失一律跳过。
 
-- 触发条件：`use_llm_judge=true` 且存活条目 ≥2；文本型/语义矛盾（如「已正式发布」vs「仍为征求意见稿」）。
-- **单次调用**：所有存活 item 摘要（≤ `llm_max_items`=12，每条截断）一次发送，要求返回严格 JSON：
-  `{items:[{id, claims:[{subject,value,date?}]}], conflicts:[{claim, sources:[{id,value}], verdict:"agree|conflict|insufficient"}]}`；
-  超限时分片（每片 ~10 条、并发 ≤2）。
-- 可选合并相关性 LLM rerank 到同一次调用（`use_llm_rerank`），避免多次往返；单次超时 `llm_timeout_seconds=8`。
-- 失败/超时/JSON 非法：忽略 LLM 结果，保留确定性结论并记 warning，不阻断对话。
+### 5.2 语义冲突判定（可选 LLM 单次批量调用，阶段 2 唯一冲突入口）
+
+- 触发条件：`use_llm_judge=true` 且存活条目 ≥2；**`use_llm_judge=false` 时不判定冲突**（保持 `ok`/`low_confidence`/`no_results`），避免误报。
+- **单次批量调用**：所有存活 item 摘要（title + content 截断；≤ `llm_max_items`=12；含 `item_id` 与来源）+ 用户问题一次发送，要求返回严格 JSON：
+  ```json
+  {
+    "conflicts": [
+      {"claim": "同一事实/指标/事件的简述",
+       "sources": [{"item_id": 1, "source": "...", "value": "..."},
+                   {"item_id": 2, "source": "...", "value": "..."}],
+       "verdict": "conflict"}
+    ]
+  }
+  ```
+  超限时分片（每片 ~10 条、并发 ≤2）；合并结果。
+- 提示约束：**只有明确针对同一主体、同一指标/事实、口径可对齐且取值/表述互相矛盾时才输出 conflict**；
+  不同期间/不同指标/不同事件/信息不足/表述差异不得判冲突（宁缺毋滥）。
+- **代码强制校验（防 LLM 误报/幻觉）**：
+  1. 每条 conflict 必须包含 ≥2 个不同的 `item_id`（且都存在于本轮存活条目中）；
+  2. `value`（数值/日期/关键词）必须能在对应 item 的 `title/content` 中匹配到（规范化后回查），匹配失败则该条冲突丢弃并记 warning；
+  3. claim 为空/重复/非法结构丢弃；
+  4. 校验后无剩余 conflict → 保持 `ok`；
+  5. 输出冲突条数有上限（如 ≤5）。
+- 可选把相关性 LLM rerank 合并到同一次调用（`use_llm_rerank`）；单次超时 `llm_timeout_seconds=8`。
+- 失败/超时/JSON 非法：**忽略冲突结论并保持 `ok`（不判冲突）**，记 warning，不阻断对话；
+- Langfuse span/日志记录：`conflict_count`、被校验丢弃的 `conflict_rejected`、LLM 耗时与降级原因；不记录完整原文。
 
 ### 5.3 结果状态与注入指令
 
 | 状态 | 条件 | 注入内容 |
 |---|---|---|
-| `ok` | 有存活证据且无冲突 | 主证据（高置信，带 sources/url）+ 佐证摘要；`truncated` 透传 |
-| `conflict` | ≥1 组矛盾 | `evidence_conflict: true` + `conflicts:[{claim, values:[{source,value}]}]` + directive「多个数据源数据矛盾，回答时必须说明存在分歧并建议用户核实，不得将单一数值/结论作为确定事实」 |
+| `ok` | 有存活证据且无（或未启用）冲突判定 | 主证据（高置信，带 sources/url）+ 佐证摘要；`truncated` 透传 |
+| `conflict` | LLM 判定且代码校验通过 ≥1 组矛盾（仅 `use_llm_judge=true`） | `evidence_conflict: true` + `conflicts:[{claim, values:[{source,value}]}]` + directive「多个数据源数据矛盾，回答时必须说明存在分歧并建议用户核实，不得将单一数值/结论作为确定事实」 |
 | `low_confidence` | 有候选但全部被过滤 | `insufficient_evidence: true, reason=low_confidence, max_score=<最高原分>, dropped_count=N` + directive「未获取到足够置信度的资料，应说明暂未查到可靠信息/建议用户核实或转人工，不得凭记忆编造具体数据」；不携带低分原文 |
 | `no_results` | 无任何候选（源空/未返回） | `insufficient_evidence: true, reason=no_results` + 同 directive（未检索到相关资料） |
 
@@ -214,12 +241,14 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 | `top_k` | 6 | 1~20 |
 | `weights.{alpha,beta,gamma,delta}` | 0.4/0.5/0.1/0 | ≥0，和为 1 |
 | `use_embedding` | true | bool（不可用自动降级） |
-| `use_llm_judge` | false（阶段2开启） | bool |
+| `use_llm_judge` | false | bool；阶段 2 唯一冲突判定入口（LLM 单次批量 + 代码校验） |
 | `use_llm_rerank` | false | bool |
-| `conflict_tolerance` | 0.005 | 0~0.2 |
+| `conflict_tolerance` | 0.005 | 0~0.2；阶段 2 不参与通用文本冲突判定（未来结构化 claim 预留） |
 | `max_items` / `max_item_chars` | 30 / 600 | 1~100 / 100~2000 |
 | `max_prompt_chars` | 12000 | 1000~50000 |
 | `llm_timeout_seconds` | 8 | 1~60 |
+| `llm_max_items` | 12 | 2~30（冲突判定每片条目数） |
+| `max_conflicts` | 5 | 1~20（输出冲突上限） |
 
 ### 6.2 两层存储与优先级
 
@@ -242,11 +271,11 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 
 | 阶段 | 预算 |
 |---|---|
-| 归一化/去重/确定性打分/规则冲突 | < 50ms（≤30 条） |
+| 归一化/去重/确定性打分 | < 50ms（≤30 条） |
 | Embedding 批量（query+items，可内容哈希缓存） | 100~600ms |
 | LLM 批量判定（单次；仅启用且存活 ≥2） | 2~6s，超时 8s |
 | 注入替换/span | < 20ms |
-| 合计 | 确定性模式 0.1~0.7s；LLM 模式 2~7s |
+| 合计 | 确定性模式 0.1~0.7s；LLM 模式（含冲突判定）2~7s |
 
 任一阶段异常/超时：保留已完成阶段结果，必要时回退到原始 tool_events，不阻断响应。
 
@@ -255,7 +284,7 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 ### runtime
 - `app/models/definition.py`：`EvidenceFusionConfig` Pydantic（可选 `evidence_fusion`，默认全量，兼容老定义）。
 - `app/services/evidence_normalize.py`（新，纯函数）：tavily / retriever / skill 适配、JSON 契约映射与通用探测、文本切块、canonical 模型、去重、打分、LLM 批量判定 prompt/解析、冲突判定、结果状态机。
-- `app/services/evidence_judge.py`（可选拆分）：LLM 单次批量调用（复用 `LITELLM_PROVIDER_*`，超时/降级/span）。
+- `app/services/evidence_judge.py`（可选拆分，阶段 2）：LLM 单次批量语义冲突判定（唯一冲突入口；复用 `LITELLM_PROVIDER_*`，严格 JSON + 代码回查校验、超时降级为 `ok`、span）。
 - `app/extensions/evidence_fusion.py`（新）：`on_generating_messages` hook + 配置解析 + span + 替换/注入；`configure_engine_hooks` 在 retrieval 之后注册。
 - `app/services/builtin_tools.py::invoke_skill`：透传 `output_contract`/`structured`（向后兼容）。
 
@@ -278,13 +307,17 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 - **AC-EVID-06**：WHEN 计算相关性，THE SYSTEM SHALL 按 `α·source+β·embedding+γ·multi_source+δ·recency` 产出 0~1 的 `final_score`；IF embedding 不可用/超时，THEN THE SYSTEM SHALL 降级为确定性分量并标记降级。
 - **AC-EVID-07**：WHEN 条目 `final_score < min_final_score`，THE SYSTEM SHALL 丢弃且不进入 LLM prompt；WHEN 全部候选被过滤，THE SYSTEM SHALL 注入 `low_confidence` 指令（不得编造）；WHEN 无任何候选，THE SYSTEM SHALL 注入 `no_results` 指令。
 - **AC-EVID-08**：WHEN 跨源出现 URL/内容重复，THE SYSTEM SHALL 去重合并来源并计算多源命中；WHEN 多源一致，THE SYSTEM SHALL 取最高置信结果并附带来源佐证。
-- **AC-EVID-09**：WHEN 多源同一指标数值差异超过 `conflict_tolerance` 或日期/名称不一致，THE SYSTEM SHALL 判定冲突并注入 `evidence_conflict` 与「多个数据源数据矛盾，建议用户核实」指令，不将单一值作为确定结论。
-- **AC-EVID-10**：WHERE `use_llm_judge=true` 且存活条目 ≥2，THE SYSTEM SHALL 以单次批量调用完成抽取/冲突判定（分片并发 ≤2）；IF 超时/异常/JSON 非法，THEN THE SYSTEM SHALL 降级为确定性结果并记录 warning，不阻断对话。
+- **AC-EVID-09**：THE SYSTEM SHALL NOT 仅基于自由文本做简单数值/日期确定性冲突比较（缺少明确 subject/metric/period/unit 时不判冲突）；WHEN `use_llm_judge=true` 且 LLM 返回并通过代码校验的冲突（≥2 个不同 `item_id` 且 value 可在对应条目原文回查）存在，THE SYSTEM SHALL 判定 `conflict` 并注入 `evidence_conflict` 与「多个数据源数据矛盾，建议用户核实」指令，不将单一值作为确定结论；不同期间/不同指标/不同事件/无法回查的候选 SHALL 不判为冲突。
+- **AC-EVID-10**：WHERE `use_llm_judge=true` 且存活条目 ≥2，THE SYSTEM SHALL 以单次批量调用完成语义冲突判定（分片并发 ≤2、输出冲突上限 ≤5、提示“宁缺毋滥”）；IF 超时/异常/JSON 非法，THEN THE SYSTEM SHALL 不判冲突（保持 `ok`）并记录带 trace_id 的 warning，不阻断对话；`use_llm_judge=false` 时 SHALL 不调用 LLM 且不判冲突。
 - **AC-EVID-11**：WHEN `on_generating_messages` 执行融合，THE SYSTEM SHALL 在检索器注入之后执行，将参与融合的 tool_events 数据替换为紧凑统一证据块（≤ `max_prompt_chars`），非目标/失败事件原样保留；WHERE `enabled=false`，THE SYSTEM SHALL 不改变现有 tool_events。
 - **AC-EVID-12**：WHEN 融合完成，THE SYSTEM SHALL 记录 Langfuse `evidence_fusion` span（含 candidates/kept/dropped/conflicts/parse_modes/耗时/实际配置）并输出结构化汇总日志（不含密钥）。
 - **AC-EVID-13**：WHEN normalizer/打分/LLM 判定任一阶段抛异常，THE SYSTEM SHALL 捕获降级并保证原始对话不中断、原始证据可用。
 - **AC-EVID-14**：WHEN 读取有效融合配置，THE SYSTEM SHALL 按 Agent 定义 > 平台配置（MySQL）> env 默认解析并校验范围；WHEN 平台配置并发更新版本不匹配，THE SYSTEM SHALL 返回 409。
 - **AC-EVID-15**：WHEN 旧版 Agent 定义不含 `evidence_fusion`，THE SYSTEM SHALL 使用默认配置正常加载运行（向后兼容）。
+- **AC-EVID-23**：WHEN remote/自定义工具产生 ToolResult（非失败），THE SYSTEM SHALL 以通用 JSON/文本适配纳入 evidence_fusion（`source=tool:<name>`），保留无关内置工具事件；WHERE `use_llm_rerank=true`，THE SYSTEM SHALL 单次批量 LLM 打分并与原 final_score 混合重排（失败/超时保持原排序，记 warning；默认 false 不调用）。
+- **AC-EVID-24**：THE SYSTEM SHALL 提供技能输出契约编辑（`PUT /api/skills/{id}/output-contract`，预置技能 403、非法契约 `SKILL_INVALID_SPEC`）与解析预览（`POST /api/skills/{id}/parse-preview`），web 技能详情支持编辑契约并在试运行后展示解析预览（items 摘要/拒绝数/parse_mode）。
+- **AC-EVID-25**：Settings 页 SHALL 使用横向 tab 分为「系统配置」「Agent 配置」；系统配置展示运行时/可观测信息（不提供平台 evidence_fusion 变更入口）；Agent 配置 tab 提供「检索结果融合配置」（编辑草稿定义 evidence_fusion，保存 draft 经构建页发布生效）与当前 Agent 信息/删除；配置项以中文名+英文 key（如「检索项最大字符数(max_item_chars)」）展示当前生效值，提供「恢复默认配置」一键清除覆盖；布尔项以 启用/关闭 直接展示当前值，不出现“继承（不覆盖）”文案。
+- **AC-EVID-22**：THE SYSTEM SHALL 在 `evidence_fusion` 中记录并输出去重/embedding/打分/证据块构建/注入子阶段耗时（`dedupe_ms / embedding_ms / scoring_ms / block_ms / inject_ms`）与归一化耗时（`normalization_ms`），写入日志与 Langfuse span metadata，便于定位全链路耗时瓶颈。
 - **AC-EVID-21**：THE SYSTEM SHALL 统一日志形态为 `时间戳 [level    ] [business] [trace_id] 内容`（trace_id 有则带）；`evidence_fusion` SHALL 为每个来源输出 `source_normalized`（成功/降级均记录）并输出去重详情 `dedupe_removed` / `dedupe_kept`（每条仅含 source/title≤40/content_preview≤50/url≤120/score/sources，合并项含 merged_into/merge_reason），且详情条数上限 50。
 - **AC-EVID-20**：WHEN 技能结果解析降级（JSON 解析失败/契约 pointer 缺失/schema_violation/条目被拒绝/raw_fallback）或技能执行失败被跳过，THE SYSTEM SHALL 输出带 `trace_id` 的 WARNING 日志：`normalize_degraded`（source/kind/parse_mode/items/rejected/truncated/warnings）与 `skipped_events`（reason/status/error_code/截断 error）；WHILE 无合格事件，`skipped` INFO 日志 SHALL 包含 skipped 计数。
 - **AC-EVID-19**：WHEN `evidence_fusion` 处理任意请求，THE SYSTEM SHALL 输出带 `trace_id`（及 session_id/agent_id）的请求级阶段日志：归一化源摘要（source/parse_mode/items/rejected/truncated/warnings）、归一化总数、去重后条数、阈值通过条数、rerank(top_k) 后条数、各阶段丢弃数、融合状态、最终注入条数/字符数/是否截断（`injection_truncated`）与替换事件数；WHERE 配置关闭或无合格事件，THE SYSTEM SHALL 记录带 `trace_id` 的 skipped 日志（含 reason）。
@@ -299,16 +332,23 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 | 03-04 | `runtime/tests/test_evidence_normalize.py`（契约/通用 JSON/混合对象/数字序列/文本/raw fallback/畸形输入不抛异常） |
 | 05 | `server/tests/test_skill_output_contract.py`（导入/预检/样本契约测试/非法契约） |
 | 06-07 | `runtime/tests/test_evidence_fusion.py`（公式、权重、降级、阈值、low_confidence/no_results） |
-| 08-10 | `runtime/tests/test_evidence_fusion.py`（去重、多源、数值容差、日期冲突、LLM 批量解析、超时降级） |
+| 08-10 | `runtime/tests/test_evidence_fusion.py` + `test_evidence_judge.py` + `test_evidence_fusion_hook.py`（去重、多源、LLM 冲突判定解析与校验：≥2 item/value 回查/超时降级/开关关闭不判冲突） |
 | 11 | `runtime/tests/test_evidence_fusion_hook.py`（hook 顺序、替换/保留、enabled=false） |
 | 19 | `runtime/tests/test_evidence_fusion_hook.py` + `test_evidence_fusion.py`（trace_id 日志/阶段计数/截断标记/跳过日志） |
 | 20 | `runtime/tests/test_evidence_fusion_hook.py`（技能解析降级 warning、失败技能 skipped_events） |
 | 21 | `runtime/tests/test_log_format.py` + `test_evidence_fusion*.py`（统一日志前缀、去重详情与 50 字预览） |
+| 22 | `runtime/tests/test_evidence_fusion*.py`（子阶段计时字段/日志/span） |
+| 23 | `runtime/tests/test_evidence_judge.py` + `test_evidence_fusion_hook.py`（remote 工具纳入、LLM reranker 开关/重排） |
+| 24 | `server/tests/test_skill_output_contract.py` + `web/src/pages/Skills.test.tsx`（契约编辑/预览） |
+| 25 | `web/src/components/EvidenceFusionEditor.test.tsx`（配置编辑器/继承/权重校验提示） |
 | 12-13 | `runtime/tests/test_evidence_fusion.py`（span 属性、异常降级） |
 | 14-16 | `server/tests/test_platform_settings.py` + `runtime/tests/test_evidence_config.py`（优先级/校验/409/权限/兼容） |
 
 ## 11. 分阶段实施
 
 1. **阶段 1（确定性核心，优先落地）**：canonical 模型 + 三类适配器 + 技能 `output_contract`（JSON Schema，导入/预检/样本测试）+ 去重/确定性打分/阈值过滤 + `low_confidence`/`no_results` + 注入替换 + span/日志 + 配置（定义级 + env）+ 全部单测。
-2. **阶段 2（融合与配置平台）**：跨源数值/日期冲突判定 + 可选 LLM 单次批量判定（含 directive）+ MySQL `platform_settings` + Settings 读写接口（`SETTINGS_WRITE`、乐观锁）+ runtime 配置拉取缓存 + 定义级覆盖。
-3. **阶段 3（体验与扩展）**：Settings 页两部分 UI（平台配置 / Agent 配置走草稿发布流程）、技能详情/测试运行解析预览与契约编辑、可选 LLM reranker、remote 工具纳入、`agent-f7c97e` 端到端复测（「中证医疗当前点位」：无关研报 0.27~0.28 被过滤，4 月 24 日证据保留）。
+2. **阶段 2（LLM 冲突判定与配置平台，已实现；默认关闭 `use_llm_judge=false`）**：
+   - **不做**通用文本的确定性数值/日期冲突判定；
+   - 已实现可选 LLM 单次批量语义冲突判定（`use_llm_judge` 默认 false）+ 代码校验（≥2 不同 item、value 原文回查、冲突上限）+ `conflict` 状态与 directive + span/日志/降级（`app/services/evidence_judge.py`、hook 集成）；
+   - 已实现 MySQL `platform_settings` + Settings 读写接口（`SETTINGS_WRITE`、乐观锁 409）+ runtime 配置拉取 TTL 缓存 + 定义级覆盖（Agent 定义 > 平台配置 > env）。
+3. **阶段 3（体验与扩展，已实现）**：Settings 页两部分 UI（平台配置 / Agent 配置走草稿发布流程）、技能详情/测试运行解析预览与契约编辑、可选 LLM reranker、remote 工具纳入；`agent-f7c97e` 端到端复测待运行验证。
