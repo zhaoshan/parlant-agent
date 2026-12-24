@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   preflight: vi.fn(),
   test: vi.fn(),
+  parsePreview: vi.fn(),
+  updateContract: vi.fn(),
 }))
 
 vi.mock('../api/client', () => ({
@@ -16,6 +18,8 @@ vi.mock('../api/client', () => ({
     detail: mocks.detail,
     preflight: mocks.preflight,
     test: mocks.test,
+    parsePreview: mocks.parsePreview,
+    updateContract: mocks.updateContract,
     download: vi.fn(),
     remove: vi.fn(),
     update: vi.fn(),
@@ -64,6 +68,19 @@ describe('Skills detail preflight & test run', () => {
       output_empty: false,
       warnings: [],
     })
+    mocks.parsePreview.mockResolvedValue({
+      ok: true,
+      parse_mode: 'generic',
+      item_count: 1,
+      rejected_count: 0,
+      truncated: false,
+      items: [{ title: '条目一', content_preview: '内容预览', url: 'https://ex.test/1' }],
+    })
+    mocks.updateContract.mockResolvedValue({
+      ...skill,
+      is_preset: false,
+      output_contract: { format: 'json' },
+    })
   })
 
   it('displays preflight and test run results__AC_SKILLEXEC_12', async () => {
@@ -81,6 +98,24 @@ describe('Skills detail preflight & test run', () => {
     fireEvent.click(screen.getByRole('button', { name: '试运行' }))
     expect(await screen.findByText('试运行输出')).toBeInTheDocument()
     expect(mocks.test).toHaveBeenCalledWith('skl_1', '中证医疗指数点位')
+    expect(await screen.findByText('解析预览')).toBeInTheDocument()
+    expect(screen.getByText('条目一')).toBeInTheDocument()
+    expect(screen.getByText('内容预览')).toBeInTheDocument()
+  })
+
+  it('edits output contract for non-preset skill__AC_EVID_24', async () => {
+    const editable = { ...skill, id: 'skl_2', name: 'custom_skill', is_preset: false, source: 'manual' }
+    mocks.list.mockResolvedValueOnce({ skills: [editable], count: 1 })
+    mocks.detail.mockResolvedValueOnce({ ...editable, skill_md: '# doc', output_contract: null })
+    mocks.updateContract.mockResolvedValueOnce({ ...editable, output_contract: { format: 'json' } })
+    render(<Skills />)
+    fireEvent.click(await screen.findByText('custom_skill'))
+    await screen.findByText('输出契约（output_contract）')
+    fireEvent.click(screen.getByRole('button', { name: '编辑契约' }))
+    const area = screen.getByPlaceholderText(/items_pointer/)
+    fireEvent.change(area, { target: { value: '{"format":"json"}' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存契约' }))
+    expect(mocks.updateContract).toHaveBeenCalledWith('skl_2', { format: 'json' })
   })
 
   it('shows llm plan for text-only skill__AC_SKILLEXEC_17', async () => {

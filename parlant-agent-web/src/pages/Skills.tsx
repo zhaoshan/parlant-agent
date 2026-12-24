@@ -38,6 +38,9 @@ export default function Skills() {
   const [testInput, setTestInput] = useState('')
   const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof skillsApi.test>> | null>(null)
   const [testLoading, setTestLoading] = useState(false)
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof skillsApi.parsePreview>> | null>(null)
+  const [previewErr, setPreviewErr] = useState<string | null>(null)
+  const [contractOpen, setContractOpen] = useState(false)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -62,6 +65,8 @@ export default function Skills() {
     setDetailLoading(true)
     setPreflight(null)
     setTestResult(null)
+    setPreview(null)
+    setPreviewErr(null)
     setTestInput('')
     skillsApi
       .detail(s.id)
@@ -82,9 +87,19 @@ export default function Skills() {
   const runTest = (skillId: string) => {
     setTestLoading(true)
     setTestResult(null)
+    setPreview(null)
+    setPreviewErr(null)
     skillsApi
       .test(skillId, testInput)
-      .then(setTestResult)
+      .then((r) => {
+        setTestResult(r)
+        if (r.status === 'ok' && r.output) {
+          skillsApi
+            .parsePreview(skillId, r.output)
+            .then(setPreview)
+            .catch((e) => setPreviewErr(e instanceof Error ? e.message : '解析预览失败'))
+        }
+      })
       .catch((e) => setError(e instanceof Error ? e.message : '试运行失败'))
       .finally(() => setTestLoading(false))
   }
@@ -277,6 +292,28 @@ export default function Skills() {
 
               <div className="mt-4 rounded-lg border border-[var(--line)] p-3">
                 <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">输出契约（output_contract）</span>
+                  {detail.output_contract ? (
+                    <span className="rounded bg-[var(--success-weak)] px-1.5 py-0.5 text-[11px] text-[var(--success)]">已声明</span>
+                  ) : (
+                    <span className="rounded bg-[var(--bg)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">未声明（通用 JSON/文本解析）</span>
+                  )}
+                  {!detail.is_preset && (
+                    <button
+                      className="ml-auto inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9]"
+                      onClick={() => setContractOpen(true)}
+                    >
+                      编辑契约
+                    </button>
+                  )}
+                </div>
+                <pre className="mono mt-2 max-h-[160px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--line)] bg-[var(--bg)] p-2 text-[11px] leading-relaxed text-[var(--ink-2)]">
+                  {detail.output_contract ? JSON.stringify(detail.output_contract, null, 2) : '（未声明；按通用对象数组/文本切块解析）'}
+                </pre>
+              </div>
+
+              <div className="mt-4 rounded-lg border border-[var(--line)] p-3">
+                <div className="flex items-center gap-2">
                   <span className="text-[13px] font-semibold text-[var(--ink)]">执行检查</span>
                   <button
                     className="ml-auto inline-flex h-8 items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-[12px] font-medium text-[var(--ink-2)] hover:bg-[#F1F5F9] disabled:opacity-50"
@@ -333,6 +370,33 @@ export default function Skills() {
                         ? `文本型技能（LLM 模式）：将在运行时按 SKILL.md 指令执行。\n\n${testResult.instructions ?? ''}`
                         : `${testResult.error_code ? `[${testResult.error_code}] ` : ''}${testResult.error || '执行失败'}`}
                   </pre>
+                )}
+                {previewErr && <div className="mt-2 text-[12px] text-[var(--danger)]">解析预览失败：{previewErr}</div>}
+                {preview && (
+                  <div className="mt-2 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <span className="font-medium text-[var(--ink-2)]">解析预览</span>
+                      <span className="mono rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]">{preview.parse_mode}</span>
+                      <span className="text-[var(--muted)]">
+                        {preview.item_count} 条{preview.rejected_count > 0 ? ` · 拒绝 ${preview.rejected_count}` : ''}
+                        {preview.truncated ? ' · 仅展示前若干条' : ''}
+                      </span>
+                    </div>
+                    {!preview.ok && preview.error && (
+                      <div className="mt-1.5 text-[12px] text-[var(--danger)]">{preview.error}</div>
+                    )}
+                    {preview.items?.length > 0 && (
+                      <div className="mt-2 flex flex-col gap-1.5">
+                        {preview.items.map((it, idx) => (
+                          <div key={idx} className="rounded border border-[var(--line)] bg-[var(--bg)] px-2 py-1.5 text-[12px]">
+                            <div className="truncate font-medium text-[var(--ink-2)]">{it.title || '（无标题）'}</div>
+                            <div className="text-[var(--muted)]">{it.content_preview}</div>
+                            {it.url && <div className="mono truncate text-[11px] text-[var(--primary)]">{it.url}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -409,6 +473,19 @@ export default function Skills() {
             setImportOpen(false)
             load(q)
             if (s) openDetail(s)
+          }}
+        />
+      )}
+
+      {/* 编辑输出契约 */}
+      {contractOpen && detail && (
+        <ContractDialog
+          skill={detail}
+          onClose={() => setContractOpen(false)}
+          onUpdated={(s) => {
+            setContractOpen(false)
+            setDetail(s)
+            load(q)
           }}
         />
       )}
@@ -606,6 +683,60 @@ function EditDialog({ skill, onClose, onUpdated }: { skill: Skill; onClose: () =
         <button className="rounded-lg border border-[var(--line-strong)] px-4 py-2 text-[13px] text-[var(--ink-2)]" onClick={onClose}>取消</button>
         <button className="rounded-lg bg-[var(--primary)] px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40" disabled={busy} onClick={submit}>
           {busy ? '保存中…' : '保存'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+/* ---------------- 输出契约编辑 ---------------- */
+function ContractDialog({ skill, onClose, onUpdated }: { skill: Skill; onClose: () => void; onUpdated: (s: Skill) => void }) {
+  const [text, setText] = useState(skill.output_contract ? JSON.stringify(skill.output_contract, null, 2) : '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const submit = async () => {
+    setErr(null)
+    let contract: Record<string, unknown> | null = null
+    if (text.trim()) {
+      try {
+        const parsed = JSON.parse(text)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('契约必须是 JSON 对象')
+        }
+        contract = parsed as Record<string, unknown>
+      } catch (e) {
+        setErr(`JSON 解析失败：${e instanceof Error ? e.message : String(e)}`)
+        return
+      }
+    }
+    setBusy(true)
+    try {
+      const s = await skillsApi.updateContract(skill.id, contract)
+      onUpdated(s)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '保存契约失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`编辑输出契约 · ${skill.name}`} onClose={onClose}>
+      {err && <div className="mb-3 rounded-lg border border-[#F3C2C2] bg-[#FEF2F2] px-3 py-2 text-[13px] text-[var(--danger)]">{err}</div>}
+      <div className="text-[12px] leading-relaxed text-[var(--muted)]">
+        可选：声明 format(json/text)、schema、adapter(items_pointer/fields)；留空保存表示清除契约（走通用解析）。
+      </div>
+      <textarea
+        className={`${inputCls} mono mt-3 h-[260px] resize-y py-2 text-[12px] leading-relaxed`}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={'{"format":"json","adapter":{"items_pointer":"/data/list","fields":{"title":"title","content":"content"}}}'}
+      />
+      <div className="mt-4 flex justify-end gap-2">
+        <button className="rounded-lg border border-[var(--line-strong)] px-4 py-2 text-[13px] text-[var(--ink-2)]" onClick={onClose}>取消</button>
+        <button className="rounded-lg bg-[var(--primary)] px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40" disabled={busy} onClick={submit}>
+          {busy ? '保存中…' : '保存契约'}
         </button>
       </div>
     </Modal>

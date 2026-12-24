@@ -210,6 +210,14 @@ export interface TraceObservation {
 }
 
 // ---------- 设置页 ----------
+export interface PlatformSettingRecord {
+  key: string
+  value: Record<string, unknown>
+  version: number
+  updated_by?: string | null
+  updated_at?: string | null
+}
+
 export interface SettingsInfo {
   /** 运行时信息（runtime `/internal/info`）；runtime 不可达为 null */
   runtime: {
@@ -220,6 +228,7 @@ export interface SettingsInfo {
   } | null
   runtime_unreachable: boolean
   langfuse: { configured: boolean; base_url: string }
+  platform_settings?: Record<string, PlatformSettingRecord>
 }
 
 // ---------- 技能市场 ----------
@@ -241,6 +250,8 @@ export interface Skill {
   source: 'preset' | 'manual' | 'zip' | string
   /** 作用域：agent=Agent 级（可被 invoke_skill 调用）/ system=系统级（仅平台内部） */
   scope?: 'agent' | 'system' | string
+  /** 输出契约（frontmatter output_contract / output_contract.json；可选） */
+  output_contract?: Record<string, unknown> | null
   /** 是否系统预置（预置技能不允许界面修改/删除，后端也拦截） */
   is_preset?: boolean
   owner?: string | null

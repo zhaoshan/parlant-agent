@@ -226,4 +226,6 @@ export interface AgentDefinition {
   retrievers?: { retrievers: RetrieverDef[] }
   relationships?: { relationships: RelationshipDef[] }
   observations?: { observations: GuidelineDef[] }
+  /** 证据归一化/rerank/融合配置（可选；未覆盖字段继承平台配置/env） */
+  evidence_fusion?: Record<string, unknown> | null
 }

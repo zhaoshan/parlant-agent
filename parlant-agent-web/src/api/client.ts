@@ -184,7 +184,7 @@ export const toolsApi = {
 
 // ---------- 设置 ----------
 export const settingsApi = {
-  /** 平台级设置：runtime 模型/版本 + langfuse 接入状态 */
+  /** 平台级设置：runtime 模型/版本 + langfuse 接入状态 + 平台配置（evidence_fusion 等） */
   get: () => request<SettingsInfo>('/api/settings'),
 }
 
@@ -430,10 +430,33 @@ export const skillsApi = {
       truncated?: boolean
       output_empty?: boolean
       warnings?: string[]
+      output_contract?: Record<string, unknown> | null
     }>(`/api/skills/${encodeURIComponent(id)}/test`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ input }),
+    }),
+  /** 更新技能输出契约（预置技能禁止；非法契约返回 SKILL_INVALID_SPEC） */
+  updateContract: (id: string, output_contract: Record<string, unknown> | null) =>
+    request<Skill>(`/api/skills/${encodeURIComponent(id)}/output-contract`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ output_contract }),
+    }),
+  /** 试运行输出解析预览（按当前契约/通用拆条） */
+  parsePreview: (id: string, output: string) =>
+    request<{
+      ok: boolean
+      parse_mode: string
+      item_count: number
+      rejected_count: number
+      truncated: boolean
+      error?: string
+      items: { title: string; content_preview: string; url: string; score?: number | null; published_at?: string | null }[]
+    }>(`/api/skills/${encodeURIComponent(id)}/parse-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ output }),
     }),
   download: async (id: string, filename: string) => {
     const token = getToken()

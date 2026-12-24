@@ -14,7 +14,7 @@ const NAV: { to: string; label: string; Icon: ComponentType<{ size?: number; cla
   { to: '/simulate', label: '模拟对话', Icon: ChatIcon },
   { to: '/auto-sim', label: '自动仿真', Icon: AutoIcon },
   { to: '/obs', label: '追踪与观测', Icon: PulseIcon },
-  { to: '/settings', label: '设置', Icon: GearIcon },
+  { to: '/settings', label: '系统设置', Icon: GearIcon },
 ]
 
 import { agentInitial, agentLabel } from '../utils/agent'
@@ -32,7 +32,7 @@ export default function Sidebar() {
   // 加载 agent 列表；默认选第一个（已发布优先）
   useEffect(() => {
     agentsApi.list().then(setAgents).catch(() => {}).finally(() => setAgentsLoaded(true))
-  }, [setAgents])
+  }, [setAgents, setAgentsLoaded])
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
