@@ -43,8 +43,10 @@ from app.models.skill import (
 from app.repository.skill_repository import SkillRepository
 from app.services.skill_contract import (
     ContractError,
+    preview_skill_output,
     resolve_output_contract,
     run_contract_samples,
+    validate_output_contract,
 )
 from app.utils.log_format import log_warning
 
@@ -768,6 +770,30 @@ class SkillService:
         )
 
     # ------------------------------------------------------------ 写：更新 / 删除
+    async def update_output_contract(
+        self, skill_id: str, output_contract: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """更新技能输出契约（预置技能禁止；非法契约返回 SKILL_INVALID_SPEC）。"""
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        if row.get("is_preset"):
+            raise SkillError(403, "预置技能不允许修改")
+        if output_contract is not None:
+            errors = validate_output_contract(output_contract)
+            if errors:
+                raise SkillError(422, "output_contract 非法：" + "；".join(errors), ERR_INVALID_SPEC)
+        updated = await self._repo.set_output_contract(skill_id, output_contract)
+        if not updated:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        return updated
+
+    async def preview_output(self, skill_id: str, output: str) -> dict[str, Any]:
+        row = await self._repo.get(skill_id)
+        if not row:
+            raise SkillError(404, f"技能不存在：{skill_id}")
+        return preview_skill_output(row.get("output_contract"), output)
+
     async def update(
         self,
         skill_id: str,

@@ -107,6 +107,42 @@ async def import_skill(
         raise _http(exc) from exc
 
 
+class SkillContractBody(BaseModel):
+    output_contract: dict[str, Any] | None = None
+
+
+class SkillPreviewBody(BaseModel):
+    output: str = Field(default="", max_length=600_000, description="技能试运行输出文本")
+
+
+@skills_router.put("/{skill_id}/output-contract")
+async def update_skill_output_contract(
+    skill_id: str,
+    body: SkillContractBody,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(AGENT_BUILD)),
+) -> dict[str, Any]:
+    """编辑技能输出契约（预置技能禁止；非法契约返回 SKILL_INVALID_SPEC）。"""
+    try:
+        return await _svc(request).update_output_contract(skill_id, body.output_contract)
+    except SkillError as exc:
+        raise _http(exc) from exc
+
+
+@skills_router.post("/{skill_id}/parse-preview")
+async def preview_skill_output(
+    skill_id: str,
+    body: SkillPreviewBody,
+    request: Request,
+    ctx: AuthorizationContext = Depends(require(AGENT_READ)),
+) -> dict[str, Any]:
+    """按当前技能契约/通用解析预览输出（试运行 UI 用）。"""
+    try:
+        return await _svc(request).preview_output(skill_id, body.output)
+    except SkillError as exc:
+        raise _http(exc) from exc
+
+
 @skills_router.get("/{skill_id}")
 async def get_skill(
     skill_id: str,

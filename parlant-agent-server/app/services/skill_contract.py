@@ -276,3 +276,116 @@ def run_contract_samples(
         res = check_sample_output(contract, text)
         checks.append({"sample": label, **res})
     return checks
+
+
+_URL_KEYS = ("url", "jumpUrl", "link")
+
+
+def _mapped_field(
+    raw: dict[str, Any], fields: dict[str, Any], name: str, fallback_keys: tuple[str, ...]
+) -> Any:
+    val = _get_field(raw, _first_alias(fields.get(name)))
+    if val not in (None, ""):
+        return val
+    for key in fallback_keys:
+        if raw.get(key) not in (None, ""):
+            return raw.get(key)
+    return None
+
+
+def preview_skill_output(contract: dict[str, Any] | None, text: str, *, max_items: int = 10) -> dict[str, Any]:
+    """解析预览（技能详情/测试运行 UI 用）：返回 parse_mode/items 摘要（content 前 120 字符）。"""
+    raw_text = (text or "").strip()
+    base: dict[str, Any] = {
+        "ok": True,
+        "parse_mode": "empty",
+        "item_count": 0,
+        "rejected_count": 0,
+        "truncated": False,
+        "items": [],
+        "error": "",
+    }
+    if not raw_text:
+        return base
+    fmt = str((contract or {}).get("format") or "json")
+    if contract and fmt == "text":
+        parts = [p.strip() for p in re.split(r"\n\s*\n+", raw_text) if p.strip()]
+        items = [
+            {"title": "", "content_preview": part[:120], "url": "", "score": None, "published_at": None}
+            for part in parts[:max_items]
+        ]
+        return {
+            **base,
+            "parse_mode": "text",
+            "item_count": len(parts),
+            "truncated": len(parts) > max_items,
+            "items": items,
+        }
+    try:
+        parsed = json.loads(raw_text)
+    except Exception as exc:  # noqa: BLE001
+        return {**base, "ok": False, "parse_mode": "raw", "error": f"输出不是合法 JSON：{exc}"}
+    # 文本型技能但未声明契约时，返回文本切块预览
+    if contract is None and isinstance(parsed, str):
+        return preview_skill_output({"format": "text"}, parsed, max_items=max_items)
+    items_raw = _find_items(parsed, contract or {})
+    if items_raw is None:
+        return {**base, "ok": False, "parse_mode": "raw", "error": "未找到条目数组（可配置 adapter.items_pointer）"}
+    raw_adapter = (contract or {}).get("adapter")
+    adapter: dict[str, Any] = raw_adapter if isinstance(raw_adapter, dict) else {}
+    raw_fields = adapter.get("fields")
+    fields: dict[str, Any] = raw_fields if isinstance(raw_fields, dict) else {}
+    preview: list[dict[str, Any]] = []
+    rejected = 0
+    for raw in items_raw:
+        if not isinstance(raw, dict):
+            rejected += 1
+            continue
+        if fields:
+            title_v = _mapped_field(raw, fields, "title", ("title", "name"))
+            content_v = _mapped_field(raw, fields, "content", ("content", "summary", "description", "text"))
+            url_v = _mapped_field(raw, fields, "url", ("url", "jumpUrl", "link"))
+            score_v = _mapped_field(raw, fields, "score", ("score", "similarity", "rankScore"))
+            date_v = _mapped_field(raw, fields, "published_at", ("published_at", "publishTime", "date"))
+        else:
+            title_v = raw.get("title") or raw.get("name")
+            content_v = raw.get("content") or raw.get("summary") or raw.get("description") or raw.get("text")
+            url_v = raw.get("url") or raw.get("jumpUrl") or raw.get("link")
+            score_v = raw.get("score") if raw.get("score") is not None else raw.get("similarity")
+            date_v = raw.get("published_at") or raw.get("publishTime") or raw.get("date")
+        title = _as_text(title_v)
+        content = _as_text(content_v)
+        if not content:
+            extras = [
+                f"{k}: {_as_text(v)}"
+                for k, v in raw.items()
+                if k not in _URL_KEYS and isinstance(v, (str, int, float, bool)) and _as_text(v)
+            ]
+            content = "；".join(extras)
+        if not title and not content:
+            rejected += 1
+            continue
+        score_val: float | None = None
+        if isinstance(score_v, (int, float)) and not isinstance(score_v, bool):
+            score_val = max(0.0, min(1.0, float(score_v)))
+        preview.append(
+            {
+                "title": title[:80],
+                "content_preview": content[:120],
+                "url": _as_text(url_v)[:200],
+                "score": score_val,
+                "published_at": _as_text(date_v) or None,
+            }
+        )
+        if len(preview) >= max_items:
+            break
+    return {
+        **base,
+        "parse_mode": "contract" if contract else "generic",
+        "item_count": len(items_raw),
+        "rejected_count": rejected,
+        "truncated": len(items_raw) > len(preview),
+        "items": preview,
+        "ok": bool(preview) or not items_raw,
+        "error": "" if (preview or not items_raw) else "全部条目无法解析",
+    }

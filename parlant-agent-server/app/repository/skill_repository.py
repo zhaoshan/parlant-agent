@@ -141,6 +141,21 @@ class SkillRepository:
             return None
         return await self.get(skill_id)
 
+    async def set_output_contract(
+        self, skill_id: str, output_contract: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """更新技能输出契约（None=清除契约）。"""
+        async with self._mysql.session_factory() as session:
+            r = await session.execute(
+                update(Skill)
+                .where(Skill.id == skill_id)
+                .values(output_contract=output_contract, updated_at=_utcnow())
+            )
+            await session.commit()
+        if getattr(r, "rowcount", 0) == 0:
+            return None
+        return await self.get(skill_id)
+
     async def update(self, skill_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
         """更新可编辑元数据（description/category/tags/status）。"""
         values: dict[str, Any] = {"updated_at": _utcnow()}

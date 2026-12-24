@@ -56,6 +56,12 @@ class FakeRepo:
         self.rows[sid].update(data)
         return self.rows[sid]
 
+    async def set_output_contract(self, sid: str, contract: dict[str, Any] | None):
+        if sid not in self.rows:
+            return None
+        self.rows[sid]["output_contract"] = contract
+        return self.rows[sid]
+
 
 class FakeStorage:
     def __init__(self) -> None:
@@ -267,3 +273,60 @@ async def test_large_json_structural_truncation_preserves_items__AC_EVID_17() ->
     assert res["truncated"] is False
     parsed_res = json.loads(res["output"])
     assert len(parsed_res["results"]) == 500
+
+
+@pytest.mark.asyncio
+async def test_update_contract_and_preview__AC_EVID_24() -> None:
+    from app.services.skill_contract import preview_skill_output
+
+    svc, repo, _storage = _service()
+    md = "---\nname: edit_contract\ndescription: 可编辑契约\n---\n"
+    await svc.import_zip(
+        _zip({"SKILL.md": md, "scripts/query.py": "import json; print(json.dumps({'results':[{'title':'t','content':'c'}]}))\n"})
+    )
+    row = await repo.get_by_name("edit_contract")
+    contract = {
+        "contract_version": "1.0",
+        "format": "json",
+        "adapter": {"items_pointer": "/results", "fields": {"title": "title", "content": "content"}},
+    }
+    updated = await svc.update_output_contract(row["id"], contract)
+    assert updated["output_contract"] == contract
+    inv = await svc.invoke("edit_contract", "x")
+    assert inv["output_contract"] == contract
+
+    preview = await svc.preview_output(row["id"], inv["output"])
+    assert preview["ok"] is True
+    assert preview["parse_mode"] == "contract"
+    assert preview["item_count"] == 1
+    assert preview["items"][0]["title"] == "t"
+    assert preview["items"][0]["content_preview"] == "c"
+
+    # 清除契约
+    cleared = await svc.update_output_contract(row["id"], None)
+    assert cleared["output_contract"] is None
+
+    # 预置技能禁止修改
+    preset = await svc.import_zip(
+        _zip({"SKILL.md": "---\nname: preset_contract_writer\ndescription: p\n---\n", "scripts/q.py": "print('{}')\n"}),
+        source="preset",
+        preset=True,
+    )
+    with pytest.raises(SkillError) as exc:
+        await svc.update_output_contract(preset["id"], contract)
+    assert exc.value.status_code == 403
+
+    # 非法契约
+    with pytest.raises(SkillError) as exc2:
+        await svc.update_output_contract(row["id"], {"format": "xml"})
+    assert exc2.value.status_code == 422 and exc2.value.error_code == ERR_INVALID_SPEC
+
+    # 预览函数：通用 JSON / 文本 / 非法 JSON / 缺 content 拒绝
+    gen = preview_skill_output(None, json.dumps({"data": [{"title": "a", "content": "b"}, None, {"only": {"x": 1}}]}))
+    assert gen["ok"] is True and gen["parse_mode"] == "generic"
+    assert gen["item_count"] == 3 and gen["rejected_count"] == 2
+    assert len(gen["items"]) == 1
+    txt = preview_skill_output({"format": "text"}, "第一段\n\n第二段")
+    assert txt["parse_mode"] == "text" and txt["item_count"] == 2
+    bad = preview_skill_output(None, "not json")
+    assert bad["ok"] is False and bad["parse_mode"] == "raw"

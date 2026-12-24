@@ -158,6 +158,28 @@ class AgentDefinitionRepository:
             for d in await cursor.to_list(length=100)
         ]
 
+    @staticmethod
+    def _select_listing_versions(
+        docs: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """从某 agent 的全部版本文档选出列表展示用「最新定义」与 published。
+
+        `set_status` 归档旧版本时会更新其 `updated_at`，不能按 updated_at 直接取 docs[0]
+        （否则旧 archived 版本会覆盖新 published 的名称/描述）。优先级：draft > published > 其余最新。
+        """
+        published = next((d for d in docs if d.get("status") == STATUS_PUBLISHED), None)
+        draft = next((d for d in docs if d.get("status") == STATUS_DRAFT), None)
+        if draft is not None:
+            return draft, published
+        if published is not None:
+            return published, published
+        docs_sorted = sorted(
+            docs,
+            key=lambda d: d["updated_at"].isoformat() if d.get("updated_at") else "",
+            reverse=True,
+        )
+        return docs_sorted[0], None
+
     async def list_agents(self) -> list[dict[str, Any]]:
         """列出全部 agent 及其当前 published/draft 版本概要。
 
@@ -172,8 +194,7 @@ class AgentDefinitionRepository:
         out = []
         async for grp in self._col.aggregate(pipeline):
             docs = grp["docs"]
-            published = next((d for d in docs if d["status"] == STATUS_PUBLISHED), None)
-            latest = docs[0]
+            latest, published = self._select_listing_versions(docs)
             out.append(
                 {
                     "agent_id": grp["_id"],
