@@ -14,6 +14,9 @@ from app.routers.diagnosis import latest_diagnosis, start_diagnosis
 from app.services.diagnosis import (
     DiagnosisError,
     DiagnosisService,
+    _definition_brief,
+    _journey_trigger_conditions,
+    _trigger_guideline_ids,
     compute_definition_hash,
     deterministic_checks,
     summarize_observations,
@@ -329,7 +332,8 @@ async def test_run_merges_deterministic_and_llm_issues__AC_DIAG_04(monkeypatch: 
     result = done["result"]
     assert result["summary"] == "第 1 轮工具空结果但回复给出了数值"
     assert result["sop_source"] == "system-skill:session_diagnosis"
-    assert captured["system"] == "SYSTEM SOP 指令"
+    assert captured["system"].startswith("SYSTEM SOP 指令")
+    assert "引擎约定与证据约束" in captured["system"]
     payload = json.loads(captured["user"])
     assert payload["agent_definition"]["agent"]["id"] == "a1"
     assert payload["turns"][0]["turn_index"] == 1
@@ -567,3 +571,176 @@ def test_summarize_observations_preserves_multi_items__AC_DIAG_10() -> None:
     retriever = summary["retrievers"][0]
     assert retriever["hit_count"] == 1
     assert retriever["results"][0]["content"] == "研报片段内容"
+
+
+@pytest.mark.asyncio
+async def test_definition_triggers_tool_fields_and_false_positive_filters__AC_DIAG_11(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defn = {
+        "agent": {"id": "a1", "name": "测试Agent", "description": "desc"},
+        "guidelines": {
+            "guidelines": [
+                {"id": "gdl_1", "condition": "询问产品", "action": "推荐产品", "priority": 100}
+            ]
+        },
+        "journeys": {
+            "journeys": [
+                {
+                    "id": "jny_1",
+                    "title": "流程",
+                    "triggers": ["客户请求投资建议、理财咨询、产品推荐或资产配置建议"],
+                    "priority": 100,
+                    "composition_mode": "fluid",
+                    "entry_node": "sta_1",
+                    "states": [
+                        {"id": "sta_1", "title": "入口", "type": "chat", "transitions": []}
+                    ],
+                }
+            ]
+        },
+        "tools": {"tools": [{"id": "get_products", "name": "get_products", "description": "产品"}]},
+    }
+    obs = [
+        {
+            "id": "gm",
+            "type": "SPAN",
+            "name": "guideline_matcher",
+            "output": json.dumps(
+                {
+                    "matched": [
+                        {
+                            "id": "Y9brdM6Iqf",
+                            "condition": "客户请求投资建议、理财咨询、产品推荐或资产配置建议",
+                            "action": "",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+        },
+        {
+            "id": "tp",
+            "type": "TOOL",
+            "name": "tool:get_products",
+            "output": json.dumps(
+                {
+                    "status": 200,
+                    "data": {
+                        "risk_level": "C3",
+                        "count": 1,
+                        "products": [
+                            {
+                                "id": "p_005",
+                                "name": "混合型基金（平衡）",
+                                "risk_level": "C3",
+                                "type": "混合型基金",
+                                "expected_return": "5.2%",
+                            }
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+        },
+        {"id": "gen", "type": "GENERATION", "name": "gen_ai.chat", "input": "x" * 41155},
+    ]
+
+    # 工具列表项保留通用标量字段（id/risk_level/expected_return 等），不再只见 name
+    summary = summarize_observations(obs)
+    items = summary["tools"][0]["output"]["items"]
+    assert items == [
+        {
+            "name": "混合型基金（平衡）",
+            "id": "p_005",
+            "risk_level": "C3",
+            "type": "混合型基金",
+            "expected_return": "5.2%",
+        }
+    ]
+    # 命中指南详情 + 旅程 triggers 可识别 SDK 生成的触发器指南
+    assert summary["matched_guideline_details"][0]["condition"] == "客户请求投资建议、理财咨询、产品推荐或资产配置建议"
+    assert _trigger_guideline_ids(
+        summary, _journey_trigger_conditions(defn)
+    ) == ["Y9brdM6Iqf"]
+    brief = _definition_brief(defn)
+    assert brief["journeys"][0]["triggers"] == ["客户请求投资建议、理财咨询、产品推荐或资产配置建议"]
+    assert brief["engine_notes"]
+
+    captured: dict[str, str] = {}
+
+    async def fake_llm(system_prompt: str, user_prompt: str) -> str:
+        captured["system"] = system_prompt
+        captured["user"] = user_prompt
+        return json.dumps(
+            {
+                "turns": [
+                    {
+                        "turn_index": 1,
+                        "verdict": "issue",
+                        "issues": [
+                            {
+                                "type": "OTHER",
+                                "severity": "info",
+                                "title": "命中指南 Y9brdM6Iqf 未出现在被测 Agent 定义摘要中",
+                                "detail": "Y9brdM6Iqf 无法核验",
+                                "evidence": ["turn:1/evidence.matched_guidelines"],
+                            },
+                            {
+                                "type": "PROMPT_OVERFLOW",
+                                "severity": "info",
+                                "title": "prompt 膨胀",
+                                "detail": "41155 字符存在膨胀风险",
+                                "evidence": ["turn:1/evidence.prompt_max_chars=41155"],
+                            },
+                            {
+                                "type": "LLM_INSTRUCTION_VIOLATION",
+                                "severity": "warning",
+                                "title": "真实问题",
+                                "detail": "回复违反命中指南要求",
+                                "evidence": ["turn:1"],
+                            },
+                            {
+                                "type": "OTHER",
+                                "severity": "info",
+                                "title": "命中指南 ZZZunknown 未出现在定义中",
+                                "detail": "未知指南 ZZZunknown 无法核验",
+                                "evidence": ["turn:1"],
+                            },
+                        ],
+                    }
+                ],
+                "summary": "测试",
+            },
+            ensure_ascii=False,
+        )
+
+    expected_user_prompt = ""
+
+    async def _capture(system_prompt: str, user_prompt: str) -> str:
+        nonlocal expected_user_prompt
+        expected_user_prompt = user_prompt
+        return await fake_llm(system_prompt, user_prompt)
+
+    svc, repo, *_ = _build(definition=defn, observations={"tr1": obs})
+    monkeypatch.setattr(svc, "_call_llm", _capture)
+    res = await svc.start("s1")
+    done = await _wait_done(repo, res["diagnosis"]["id"])
+    assert done["status"] == "completed", done
+    result = done["result"]
+    issues = result["turns"][0]["issues"]
+    titles = [i["title"] for i in issues]
+    # 触发器指南误报被过滤；真实问题与真正未知指南保留；未超阈值 PROMPT_OVERFLOW 被过滤
+    assert not any("Y9brdM6Iqf" in t for t in titles)
+    assert "真实问题" in titles
+    assert any("ZZZunknown" in t for t in titles)
+    assert not any(i["type"] == "PROMPT_OVERFLOW" for i in issues)
+
+    assert "引擎约定与证据约束" in captured["system"]
+    payload = json.loads(expected_user_prompt)
+    assert payload["agent_definition"]["journeys"][0]["triggers"] == [
+        "客户请求投资建议、理财咨询、产品推荐或资产配置建议"
+    ]
+    ev = payload["turns"][0]["evidence"]
+    assert ev["journey_trigger_guidelines"] == ["Y9brdM6Iqf"]
+    assert ev["matched_guideline_details"][0]["condition"] == "客户请求投资建议、理财咨询、产品推荐或资产配置建议"

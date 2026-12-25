@@ -81,6 +81,24 @@ DEFAULT_DIAGNOSIS_SOP = """你是「客服 Agent 会话诊断专家」。你会�
   "summary": "整段会话的总体结论（2-4 句）"
 }"""
 
+PROMPT_OVERFLOW_CHARS = 60000
+
+# 追加到诊断系统提示词后的引擎约定/证据约束（不管加载的是系统技能还是默认 SOP 都生效）
+DIAGNOSIS_GUARDRAILS = """【引擎约定与证据约束（必须遵守）】
+1. 旅程触发器指南：definition.journeys[].triggers 会在运行时由 SDK 自动生成一条随机 id、action 为空的触发器指南，
+   其 condition 等于 triggers 文本。evidence.matched_guideline_details 会给出命中指南的 condition/action；
+   若某随机 id 指南的 condition 与旅程 triggers 一致，它属于该旅程的触发器指南，**不得**报成“未知指南/未在定义中出现/无法核验”。
+   若某个指南确实不在 definition.guidelines/observations 也不对应任何 journey trigger，才可提示无法核验。
+2. 轮次计数：轮次数/停滞轮次必须严格按 evidence 中出现的 turn_index 计数，不得推断或夸大（例如证据只有第2、3轮时不能说“连续3轮”）；
+   若后续轮次已推进到新节点，不得称“卡死/卡住”，只能客观描述“某节点缺少 fallback 分支，出现重复提示”。
+3. PROMPT_OVERFLOW：只有 evidence.prompt_max_chars 超过 60000 或出现实际截断（prompt_truncated/truncated_turns=true）时才能报 PROMPT_OVERFLOW；
+   未超过阈值时最多作为 info 级上下文增长观察，且不要与其它缺陷建立无证据因果（如“可能导致模型忽略某字段”）。
+4. 问题归类：当定义中确实没有对应指南、工具、知识/检索器而导致回复含糊时，应归为配置/知识缺口（GUIDELINE_MISSED / GUIDELINE_CONFIG / TOOL_EMPTY / OTHER info），
+   **不要**归为 LLM_INSTRUCTION_VIOLATION；只有命中指南 action、预设话术或明确约束未被遵守时才用 LLM_INSTRUCTION_VIOLATION。
+5. 工具结果核对：工具结果通过 tool event 进入上下文，不依赖 variable_mappings。引用工具返回值（如 order_id/status）时要逐字段对照；
+   回复遗漏/矛盾才是问题，不要建议检查不存在的变量映射。
+6. 轻微取舍：客户明确提出偏好（如“别推荐收益太低的”），Agent 展示符合偏好的子集且说明收益参考口径时，不应判为严重问题；最多提示补充筛选说明。"""
+
 _EMPTY_EVIDENCE = {
     "matched_guidelines": [],
     "tools": [],
@@ -212,11 +230,18 @@ def _definition_brief(definition: Any) -> dict[str, Any]:
             }
             for g in _list("observations", "observations")[:60]
         ],
+        "engine_notes": [
+            "journeys[].triggers 会在运行时由 SDK 自动生成随机 id、action 为空的触发器指南；matched_guideline_details 中 condition 等于某旅程 trigger 的随机 id 指南属于该旅程触发器，不是未知指南。",
+        ],
         "journeys": [
             {
                 "id": j.get("id"),
                 "title": j.get("title"),
+                "description": _trunc(j.get("description") or "", 400),
                 "entry_node": j.get("entry_node"),
+                "triggers": [_trunc(t, 200) for t in (j.get("triggers") or [])[:20]],
+                "priority": j.get("priority"),
+                "composition_mode": j.get("composition_mode"),
                 "states": [
                     {
                         "id": st.get("id"),
@@ -271,6 +296,7 @@ _TOOL_TEXT_KEYS = (
     "informationType",
 )
 _ITEM_HINT_KEYS = {"title", "content", "name", "text", "summary", "description"}
+_MAX_ITEM_FIELDS = 24
 
 
 def _extract_tool_items(
@@ -298,9 +324,20 @@ def _extract_tool_items(
             if dict_items and any(_ITEM_HINT_KEYS & set(x.keys()) for x in dict_items):
                 for x in dict_items:
                     item: dict[str, str] = {}
+                    # 先保留常用文本字段（顺序稳定），再补齐其它标量字段
+                    # （如 id/risk_level/expected_return/order_id/status 等，避免误判“无法核验/编造”）
                     for k in _TOOL_TEXT_KEYS:
                         if k in x and x[k] not in (None, ""):
                             item[k] = _trunc(x[k], item_chars)
+                    for k, v in x.items():
+                        if k in item or k in _TOOL_TEXT_KEYS:
+                            continue
+                        if v is None or isinstance(v, (dict, list)):
+                            continue
+                        if isinstance(v, (str, int, float, bool)):
+                            item[str(k)] = _trunc(v, item_chars)
+                        if len(item) >= _MAX_ITEM_FIELDS:
+                            break
                     if item:
                         found.append(item)
                 return  # 不继续深入该条目，避免重复
@@ -341,6 +378,7 @@ def _summarize_tool_output(raw: Any, *, max_items: int = 10) -> dict[str, Any]:
 def summarize_observations(observations: list[dict[str, Any]]) -> dict[str, Any]:
     """把一轮 trace 的 observations 压缩为诊断证据摘要（结构化、保留多条结果与截断标记）。"""
     matched: list[str] = []
+    matched_details: dict[str, dict[str, str]] = {}
     tools: list[dict[str, Any]] = []
     retrievers: list[dict[str, Any]] = []
     journey_evidence: list[dict[str, Any]] = []
@@ -386,7 +424,14 @@ def summarize_observations(observations: list[dict[str, Any]]) -> dict[str, Any]
             if isinstance(out, dict):
                 for m in out.get("matched") or []:
                     if isinstance(m, dict) and m.get("id"):
-                        matched.append(str(m["id"]))
+                        gid = str(m["id"])
+                        matched.append(gid)
+                        if gid not in matched_details:
+                            matched_details[gid] = {
+                                "id": gid,
+                                "condition": _trunc(m.get("condition") or "", 300),
+                                "action": _trunc(m.get("action") or "", 300),
+                            }
         elif name.startswith("preparation_iteration"):
             out = _parse_json_maybe(o.get("output"))
             if isinstance(out, dict):
@@ -408,6 +453,9 @@ def summarize_observations(observations: list[dict[str, Any]]) -> dict[str, Any]
                 prompt_max_chars = max(prompt_max_chars, len(inp))
     return {
         "matched_guidelines": sorted(set(matched))[:30],
+        "matched_guideline_details": [
+            matched_details[gid] for gid in sorted(matched_details)[:30]
+        ],
         "tools": tools[:20],
         "retrievers": retrievers[:10],
         "journey_evidence": journey_evidence[-4:],
@@ -516,11 +564,11 @@ def deterministic_checks(
                 )
         elif typ == "GENERATION":
             inp = o.get("input")
-            if isinstance(inp, str) and len(inp) > 60000:
+            if isinstance(inp, str) and len(inp) > PROMPT_OVERFLOW_CHARS:
                 issues.append(
                     _mk_issue(
                         "PROMPT_OVERFLOW", "warning", f"prompt 过长（{len(inp)} 字符）",
-                        f"span {name} 的 prompt 长度超过 60000 字符，可能挤占上下文或导致截断",
+                        f"span {name} 的 prompt 长度超过 {PROMPT_OVERFLOW_CHARS} 字符，可能挤占上下文或导致截断",
                         _obs_ev(o),
                         "检查检索/工具结果截断与指南数量，精简上下文",
                     )
@@ -579,6 +627,59 @@ def _normalize_llm_issue(raw: Any) -> dict[str, Any] | None:
     )
 
 
+def _journey_trigger_conditions(definition: Any) -> set[str]:
+    """收集定义中全部旅程 triggers（规范化文本，用于识别 SDK 生成的触发器指南）。"""
+    if not isinstance(definition, dict):
+        return set()
+    journeys = (definition.get("journeys") or {}).get("journeys") or []
+    out: set[str] = set()
+    for j in journeys:
+        if not isinstance(j, dict):
+            continue
+        for t in j.get("triggers") or []:
+            if isinstance(t, str) and t.strip():
+                out.add(t.strip())
+    return out
+
+
+def _trigger_guideline_ids(evidence: dict[str, Any], trigger_conditions: set[str]) -> list[str]:
+    """从证据的 matched_guideline_details 中识别旅程触发器指南（condition 命中 trigger 且无 action）。"""
+    if not trigger_conditions:
+        return []
+    ids: list[str] = []
+    for d in evidence.get("matched_guideline_details") or []:
+        if not isinstance(d, dict):
+            continue
+        gid = str(d.get("id") or "")
+        condition = str(d.get("condition") or "").strip()
+        action = str(d.get("action") or "").strip()
+        if gid and not action and condition in trigger_conditions:
+            ids.append(gid)
+    return sorted(set(ids))
+
+
+def _llm_issue_is_false_positive(
+    issue: dict[str, Any], *, trigger_ids: set[str], max_prompt_chars: int
+) -> bool:
+    """过滤诊断模型在已知引擎约定下产生的确定性误报。"""
+    itype = str(issue.get("type") or "")
+    if itype == "PROMPT_OVERFLOW" and max_prompt_chars < PROMPT_OVERFLOW_CHARS:
+        return True
+    if trigger_ids and itype in ("OTHER", "GUIDELINE_CONFIG", "GUIDELINE_MISSED"):
+        text = " ".join(
+            [
+                str(issue.get("title") or ""),
+                str(issue.get("detail") or ""),
+                *(str(x) for x in (issue.get("evidence") or [])),
+            ]
+        )
+        if any(gid in text for gid in trigger_ids) and any(
+            kw in text for kw in ("未知", "未出现", "未在", "未列出", "无法核验", "不存在", "不在定义")
+        ):
+            return True
+    return False
+
+
 def merge_diagnosis(
     evidence_turns: list[dict[str, Any]], judge: dict[str, Any], *, truncated_turns: bool
 ) -> dict[str, Any]:
@@ -595,6 +696,19 @@ def merge_diagnosis(
             idx_int = pos + 1
         by_index[idx_int] = jt
 
+    trigger_ids: set[str] = set()
+    max_prompt_chars = 0
+    for ev in evidence_turns:
+        raw_evidence = ev.get("evidence")
+        evidence: dict[str, Any] = (
+            raw_evidence if isinstance(raw_evidence, dict) else _EMPTY_EVIDENCE
+        )
+        trigger_ids.update(str(x) for x in (evidence.get("journey_trigger_guidelines") or []) if x)
+        try:
+            max_prompt_chars = max(max_prompt_chars, int(evidence.get("prompt_max_chars") or 0))
+        except (TypeError, ValueError):
+            pass
+
     turns_out: list[dict[str, Any]] = []
     total_issues = 0
     error_count = 0
@@ -604,7 +718,9 @@ def merge_diagnosis(
         issues = list(ev.get("deterministic_issues") or [])
         for raw_issue in jt.get("issues") or []:
             norm = _normalize_llm_issue(raw_issue)
-            if norm:
+            if norm and not _llm_issue_is_false_positive(
+                norm, trigger_ids=trigger_ids, max_prompt_chars=max_prompt_chars
+            ):
                 issues.append(norm)
         verdict = "issue" if issues else "ok"
         if not issues and str(jt.get("verdict") or "").lower() == "unknown":
@@ -798,6 +914,7 @@ class DiagnosisService:
                 agent_version=row.get("agent_version"),
             )
 
+            trigger_conditions = _journey_trigger_conditions(definition)
             evidence_turns: list[dict[str, Any]] = []
             for i, r in enumerate(rounds, 1):
                 observations: list[dict[str, Any]] = []
@@ -808,6 +925,9 @@ class DiagnosisService:
                     except Exception as exc:  # noqa: BLE001 - trace 拉取失败降级为消息级诊断
                         logger.warning(f"[diagnosis] 拉取 trace 失败 {trace_id}: {exc}")
                 evidence = summarize_observations(observations)
+                evidence["journey_trigger_guidelines"] = _trigger_guideline_ids(
+                    evidence, trigger_conditions
+                )
                 det = deterministic_checks(r, observations, definition)
                 evidence_turns.append(
                     {
@@ -849,7 +969,12 @@ class DiagnosisService:
             prompt_truncated = len(user_prompt) > 120000
             if prompt_truncated:
                 user_prompt = user_prompt[:120000] + "…(truncated)"
-            raw_content = await self._call_llm(sop_text, user_prompt)
+            system_prompt = (
+                f"{sop_text.rstrip()}\n\n{DIAGNOSIS_GUARDRAILS}"
+                if sop_text.strip()
+                else DIAGNOSIS_GUARDRAILS
+            )
+            raw_content = await self._call_llm(system_prompt, user_prompt)
             judge = self._parse_judge_json(raw_content)
             merged = merge_diagnosis(evidence_turns, judge, truncated_turns=truncated_turns)
             result = {
