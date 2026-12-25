@@ -130,7 +130,7 @@ export default function Deploy() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--surface)] p-6">
         <div className="mx-auto max-w-[880px]">
           {/* 渠道总览：横向卡片（替代左侧菜单） */}
           <div className="mb-5 grid grid-cols-3 gap-3">

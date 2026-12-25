@@ -5,7 +5,7 @@ import { agentsApi } from '../api/client'
 import { useApp } from '../store/app'
 import { useAuth } from '../store/auth'
 import { useTenant } from '../hooks/useTenant'
-import { AutoIcon, BuildIcon, ChatIcon, DeployIcon, GearIcon, MarketIcon, PulseIcon } from './Icons'
+import { AutoIcon, BuildIcon, ChatIcon, ChevronDown, DeployIcon, GearIcon, MarketIcon, PulseIcon } from './Icons'
 
 const NAV: { to: string; label: string; Icon: ComponentType<{ size?: number; className?: string }>; reserved?: boolean }[] = [
   { to: '/build', label: 'Agent 构建', Icon: BuildIcon },
@@ -43,7 +43,7 @@ export default function Sidebar() {
   }, [])
 
   return (
-    <aside className={`fixed top-0 bottom-0 left-0 z-30 flex ${collapsed ? 'w-16' : 'w-56'} flex-col border-r border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] transition-[width] duration-200`}>
+    <aside className={`fixed top-0 bottom-0 left-0 z-30 flex ${collapsed ? 'w-16' : 'w-[240px]'} flex-col nav-primary-bg border-r border-[var(--line)] text-[var(--ink-2)] transition-[width] duration-200`}>
       {/* 品牌：点击回首页 + 折叠/展开侧栏 */}
       <div className="flex items-center gap-1 border-b border-[var(--line)] px-3 py-3.5">
         <div
@@ -86,84 +86,90 @@ export default function Sidebar() {
       {collapsed ? (
         <div className="relative mx-2 mb-1.5 mt-3 flex justify-center">
           <button
-            className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg border border-[var(--line)] bg-[var(--bg)] hover:bg-[#F1F5F9]"
+            className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-[var(--line)] bg-[var(--switcher-bg)] transition hover:border-[var(--line-strong)] hover:bg-[var(--surface)]"
             title={agentLabel(currentAgent)}
             aria-label={`当前 Agent：${agentLabel(currentAgent)}`}
             onClick={() => setSidebarCollapsed(false)}
           >
-            <span className="grid h-7 w-7 place-items-center rounded-md bg-[var(--primary)] text-[12px] font-bold text-white">
+            <span className="grid h-7 w-7 place-items-center rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] text-[12px] font-bold text-[var(--primary)]">
               {agentInitial(currentAgent)}
             </span>
           </button>
         </div>
       ) : (
-      <div className="relative mx-3 mb-1.5 mt-3">
-        <div
-          ref={boxRef}
-          className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2 hover:bg-[#F1F5F9] hover:border-[var(--line-strong)]"
+      <div ref={boxRef} className="relative mx-3 mb-1.5 mt-3">
+        <button
+          type="button"
+          aria-expanded={menuOpen}
+          aria-haspopup="listbox"
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--switcher-bg)] px-2.5 py-2 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-[var(--line-strong)] hover:bg-[var(--surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-weak)]"
           onClick={(e) => {
             e.stopPropagation()
             setMenuOpen((v) => !v)
           }}
         >
-          <span className="grid h-7 w-7 flex-none place-items-center rounded-md bg-[var(--primary)] text-[12px] font-bold text-white">
+          <span className="grid h-7 w-7 flex-none place-items-center rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] text-[12px] font-bold text-[var(--primary)]">
             {agentInitial(currentAgent)}
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-[13px] font-semibold text-[var(--ink)]">
-              <span className="truncate">{agentLabel(currentAgent)}</span>
-              <span className="text-[11px] text-[var(--muted)]">▾</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold text-[var(--ink)]">{agentLabel(currentAgent)}</span>
+            <span className="mono block truncate text-[11px] text-[var(--muted)]">{currentAgent?.agent_id}</span>
+          </span>
+          <ChevronDown
+            size={13}
+            className={`flex-none text-[var(--muted)] transition-transform duration-150 ${menuOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
+        {/* 下拉列表 */}
+        {menuOpen && (
+          <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] py-1 shadow-[0_12px_32px_rgba(15,23,42,.13)]">
+            <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold tracking-wider text-[var(--muted)]">
+              切换 Agent
             </div>
-            <div className="mono truncate text-[11px] text-[var(--muted)]">{currentAgent?.agent_id}</div>
-          </div>
-          {/* 下拉列表 */}
-          {menuOpen && (
-            <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 overflow-hidden rounded-lg border border-[var(--line-strong)] bg-white shadow-[0_10px_30px_rgba(15,23,42,.14)]">
-              <div className="px-3 pb-1 pt-2 text-[11px] font-semibold tracking-wider text-[var(--muted)]">
-                切换 Agent
-              </div>
-              {agents.map((a) => (
-                <div
-                  key={a.agent_id}
-                  className={`flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-[var(--bg)] ${
-                    currentAgent?.agent_id === a.agent_id ? 'bg-[var(--primary-weak)]' : ''
-                  }`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setCurrentAgent(a)
-                    setMenuOpen(false)
-                  }}
-                >
-                  <span
-                    className={`grid h-5.5 w-5.5 flex-none place-items-center rounded-md text-[11px] font-bold ${
-                      currentAgent?.agent_id === a.agent_id ? 'bg-[var(--primary)] text-white' : 'bg-[var(--primary-weak)] text-[var(--primary)]'
-                    }`}
-                  >
-                    {agentInitial(a)}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-semibold text-[var(--ink)]">{agentLabel(a)}</div>
-                    <div className="mono truncate text-[11px] text-[var(--muted)]">{a.agent_id}</div>
-                  </div>
-                  {currentAgent?.agent_id === a.agent_id && (
-                    <span className="ml-auto text-[12px] text-[var(--primary)]">✓</span>
-                  )}
-                </div>
-              ))}
+            {agents.map((a) => (
               <div
-                className="cursor-pointer border-t border-[var(--line)] px-3 py-2 text-[12px] text-[var(--primary)] hover:bg-[var(--primary-weak)]"
-                onClick={() => {
+                key={a.agent_id}
+                role="option"
+                aria-selected={currentAgent?.agent_id === a.agent_id}
+                className={`mx-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 transition hover:bg-[var(--bg)] ${
+                  currentAgent?.agent_id === a.agent_id ? 'bg-[var(--primary-weak)]' : ''
+                }`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setCurrentAgent(a)
                   setMenuOpen(false)
-                  navigate('/')
                 }}
               >
-                ＋ 查看全部 / 创建 Agent
+                <span
+                  className={`grid h-5.5 w-5.5 flex-none place-items-center rounded-md border text-[11px] font-bold ${
+                    currentAgent?.agent_id === a.agent_id
+                      ? 'border-[var(--primary-line)] bg-[var(--surface)] text-[var(--primary)]'
+                      : 'border-[var(--line)] bg-[#F1F5F9] text-[var(--ink-2)]'
+                  }`}
+                >
+                  {agentInitial(a)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-semibold text-[var(--ink)]">{agentLabel(a)}</div>
+                  <div className="mono truncate text-[11px] text-[var(--muted)]">{a.agent_id}</div>
+                </div>
+                {currentAgent?.agent_id === a.agent_id && (
+                  <span className="ml-auto flex-none text-[12px] text-[var(--primary)]">✓</span>
+                )}
               </div>
+            ))}
+            <div
+              className="mx-1 mt-1 cursor-pointer rounded-lg border-t border-[var(--line)] px-2 pb-1.5 pt-2 text-[12px] text-[var(--primary)] hover:bg-[var(--primary-weak)]"
+              onClick={() => {
+                setMenuOpen(false)
+                navigate('/')
+              }}
+            >
+              ＋ 查看全部 / 创建 Agent
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
-
       )}
 
       {/* 导航 */}
@@ -181,17 +187,17 @@ export default function Sidebar() {
                       ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]'
                       : 'text-[var(--ink-2)] hover:bg-[#F1F5F9] hover:text-[var(--ink)]'
                   }`
-                : `mb-0.5 flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[14px] ${
+                : `mb-0.5 flex h-9 items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 text-[14px] ${
                     isActive
                       ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]'
                       : 'text-[var(--ink-2)] hover:bg-[#F1F5F9] hover:text-[var(--ink)]'
                   }`
             }
           >
-            <Icon className="opacity-75" />
-            {!collapsed && label}
+            <Icon className="flex-none opacity-75" />
+            {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
             {!collapsed && reserved && (
-              <span className="ml-auto rounded bg-[#F1F5F9] px-1 py-px text-[11px] font-medium text-[var(--muted)]">预留</span>
+              <span className="flex-none rounded bg-[#F1F5F9] px-1 py-px text-[11px] font-medium text-[var(--muted)]">预留</span>
             )}
           </NavLink>
         ))}

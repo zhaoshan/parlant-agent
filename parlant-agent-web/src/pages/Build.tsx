@@ -208,7 +208,7 @@ export default function Build() {
 
       {/* body: comp-nav | module */}
       <div className="flex min-h-0 flex-1">
-        <nav className="w-[196px] flex-none overflow-y-auto border-r border-[var(--line)] bg-[var(--surface)] p-2">
+        <nav className="rail-secondary-bg w-[300px] flex-none overflow-y-auto border-r border-[var(--line)] p-2">
           {['Agent 定义', '上下文工程组件'].map((group) => (
             <div key={group}>
               <div className="px-2.5 pb-1 pt-2.5 text-[11px] text-[var(--muted)]">{group}</div>
@@ -218,7 +218,7 @@ export default function Build() {
                   <div
                     key={m.key}
                     title={`${m.label} · ${m.en} — ${m.tip}`}
-                    className={`flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] ${module === m.key ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[#F1F5F9]'}`}
+                    className={`flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] ${module === m.key ? 'bg-[var(--primary-weak)] font-medium text-[var(--primary)]' : 'text-[var(--ink-2)] hover:bg-[var(--surface)]'}`}
                     onClick={() => setModule(m.key)}
                   >
                     {m.label}
@@ -230,9 +230,9 @@ export default function Build() {
           ))}
         </nav>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg)]">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]">
           {/* 组件作用提示 */}
-          <div className="flex flex-none items-start gap-2 border-b border-[var(--line)] bg-[#FBFCFD] px-5 py-2 text-[12px] leading-relaxed text-[var(--ink-2)]">
+          <div className="flex flex-none items-start gap-2 border-b border-[var(--line)] bg-[var(--bg)] px-5 py-2 text-[12px] leading-relaxed text-[var(--ink-2)]">
             <span className="mt-0.5 grid h-4 w-4 flex-none place-items-center rounded-full bg-[var(--primary-weak)] text-[11px] font-bold text-[var(--primary)]">?</span>
             <span>
               <b className="text-[var(--ink)]">{MODULES.find((m) => m.key === module)?.label}</b>{' '}

@@ -50,6 +50,10 @@ export default function Observability() {
   const [msgs, setMsgs] = useState<SessionMessage[]>([])
   const [msgsLoading, setMsgsLoading] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  // 轮次窗口交互：当前轮 / 折叠轮集合 + 对话滚动容器
+  const [activeRound, setActiveRound] = useState(0)
+  const [collapsedRounds, setCollapsedRounds] = useState<Set<string>>(new Set())
+  const threadRef = useRef<HTMLDivElement>(null)
 
   // 深链带 trace：切到链路历史 tab
   useEffect(() => {
@@ -89,6 +93,8 @@ export default function Observability() {
     setActive(row)
     setMsgs([])
     setMsgsLoading(true)
+    setActiveRound(0)
+    setCollapsedRounds(new Set())
     try {
       const r = await sessionsApi.messages(row.session_id)
       setMsgs(r.messages)
@@ -142,9 +148,38 @@ export default function Observability() {
   }, [rows, active?.session_id, traceSession, traceId])
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const rounds = groupRounds(msgs)
+  const roundKey = (r: { requestId: string | null }, i: number) => r.requestId ?? `round-${i}`
+  const goRound = (idx: number) => {
+    if (!rounds.length) return
+    const next = Math.max(0, Math.min(rounds.length - 1, idx))
+    setActiveRound(next)
+    const key = roundKey(rounds[next], next)
+    setCollapsedRounds((prev) => {
+      if (!prev.has(key)) return prev
+      const n = new Set(prev)
+      n.delete(key)
+      return n
+    })
+    requestAnimationFrame(() => {
+      const el = threadRef.current?.querySelector(`[data-round="${next}"]`)
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    })
+  }
+  const toggleRound = (key: string, idx: number) => {
+    setActiveRound(idx)
+    setCollapsedRounds((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-screen min-w-0 flex-col overflow-hidden">
       {/* Agent 头部（同 Agent 构建页） */}
       <div className="flex h-[56px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-5">
         <button
@@ -256,11 +291,11 @@ export default function Observability() {
             </div>
           </div>
 
-          <div className="relative flex min-h-0 flex-1">
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {/* 会话边栏（加宽 340，可收起） */}
             <aside
-              className={`flex w-[340px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)] transition-[margin-left] duration-200 ${
-                collapsed ? '-ml-[340px]' : ''
+              className={`rail-secondary-bg flex min-h-0 w-[300px] flex-none flex-col overflow-hidden border-r border-[var(--line)] transition-[margin-left] duration-200 ${
+                collapsed ? '-ml-[300px]' : ''
               }`}
             >
               {/* 边栏头 */}
@@ -278,18 +313,18 @@ export default function Observability() {
               </div>
 
               {/* 会话行 */}
-              <div className="flex-1 overflow-y-auto px-2 pb-2">
+              <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
                 {rows.map((s) => (
                   <div
                     key={s.session_id}
                     className={`mb-0.5 cursor-pointer rounded-md border px-2.5 py-2 ${
-                      active?.session_id === s.session_id ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]' : 'border-transparent hover:bg-[var(--bg)]'
+                      active?.session_id === s.session_id ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]' : 'border-transparent hover:bg-[var(--surface)]'
                     }`}
                     onClick={() => open(s)}
                   >
                     <div className="flex items-center gap-1.5">
                       <span className={`h-1.5 w-1.5 flex-none rounded-full ${s.valid ? 'bg-[var(--success)]' : 'bg-[var(--muted)]'}`} />
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]">{s.title ?? '未命名会话'}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]" title={s.title ?? '未命名会话'}>{s.title ?? '未命名会话'}</span>
                       {s.source !== 'online' && (
                         <span className="flex-none rounded bg-[var(--primary-weak)] px-1 py-0.5 text-[11px] text-[var(--primary)]">{SOURCE_LABEL[s.source] ?? s.source}</span>
                       )}
@@ -315,7 +350,7 @@ export default function Observability() {
             )}
 
             {/* 右侧：只读对话面板（一轮一轮） */}
-            <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface)]">
               {active ? (
                 <>
                   <div className="flex flex-none items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-5 py-2.5">
@@ -325,15 +360,71 @@ export default function Observability() {
                       {active.valid ? '● 进行中' : `● ${active.invalid_reason === 'timeout' ? '超时结束' : '正常结束'}`}
                     </span>
                     <DiagnosisPanel key={active.session_id} sessionId={active.session_id} />
-                    <span className="ml-auto text-[12px] text-[var(--muted)]">{msgs.length} 条消息 · {groupRounds(msgs).length} 轮</span>
+                    <span className="ml-auto text-[12px] text-[var(--muted)]">{msgs.length} 条消息 · {rounds.length} 轮</span>
                   </div>
-                  <div className="flex-1 overflow-y-auto px-8 pb-6 pt-4">
-                    <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+                  {rounds.length > 0 && (
+                    <div className="flex flex-none flex-wrap items-center gap-1.5 border-b border-[var(--line)] bg-[var(--surface)] px-5 py-2 text-[12px] text-[var(--muted)]">
+                      <span className="mr-1 font-medium text-[var(--ink-2)]">轮次窗口</span>
+                      <button
+                        type="button"
+                        aria-label="上一轮"
+                        className="grid h-7 w-7 cursor-pointer place-items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:bg-[var(--bg)] disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={activeRound <= 0}
+                        onClick={() => goRound(activeRound - 1)}
+                      >
+                        ‹
+                      </button>
+                      <span
+                        role="status"
+                        aria-live="polite"
+                        aria-label={`第 ${Math.min(activeRound + 1, rounds.length)} / ${rounds.length} 轮`}
+                        className="min-w-[72px] text-center"
+                      >
+                        第 <b className="mono text-[var(--ink)]">{Math.min(activeRound + 1, rounds.length)}</b> / {rounds.length} 轮
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="下一轮"
+                        className="grid h-7 w-7 cursor-pointer place-items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:bg-[var(--bg)] disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={activeRound >= rounds.length - 1}
+                        onClick={() => goRound(activeRound + 1)}
+                      >
+                        ›
+                      </button>
+                      <span className="mx-1.5 h-4 w-px bg-[var(--line)]" />
+                      <button
+                        type="button"
+                        className="cursor-pointer rounded-md px-2 py-1 hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+                        onClick={() => setCollapsedRounds(new Set())}
+                      >
+                        全部展开
+                      </button>
+                      <button
+                        type="button"
+                        className="cursor-pointer rounded-md px-2 py-1 hover:bg-[var(--bg)] hover:text-[var(--ink)]"
+                        onClick={() => setCollapsedRounds(new Set(rounds.map((r, i) => roundKey(r, i))))}
+                      >
+                        全部收起
+                      </button>
+                    </div>
+                  )}
+                  <div ref={threadRef} className="min-h-0 flex-1 overflow-y-auto px-8 pb-6 pt-3">
+                    <div className="flex max-w-[820px] flex-col">
                       {msgsLoading && <div className="py-8 text-center text-[13px] text-[var(--muted)]">加载中…</div>}
                       {!msgsLoading && !msgs.length && <div className="py-8 text-center text-[13px] text-[var(--muted)]">该会话暂无消息记录</div>}
-                      {groupRounds(msgs).map((r, i) => (
-                        <RoundCard key={r.requestId ?? i} index={i} round={r} />
-                      ))}
+                      {rounds.map((r, i) => {
+                        const key = roundKey(r, i)
+                        return (
+                          <RoundCard
+                            key={key}
+                            index={i}
+                            round={r}
+                            collapsed={collapsedRounds.has(key)}
+                            active={activeRound === i}
+                            onToggle={() => toggleRound(key, i)}
+                          />
+                        )
+                      })}
                     </div>
                   </div>
                 </>
@@ -359,52 +450,88 @@ export default function Observability() {
   )
 }
 
-/** 一轮对话：用户提问（左）+ 该 request 的 Agent 回复（右，含查看链路）。 */
-function RoundCard({ index, round }: { index: number; round: { requestId: string | null; messages: SessionMessage[] } }) {
+/** 一轮对话：参考会话窗风格（平铺轮次头 + 左右气泡 + 查看链路），支持折叠与轮次定位。 */
+function RoundCard({
+  index,
+  round,
+  collapsed,
+  active,
+  onToggle,
+}: {
+  index: number
+  round: { requestId: string | null; messages: SessionMessage[] }
+  collapsed: boolean
+  active: boolean
+  onToggle: () => void
+}) {
   const navigate = useNavigate()
   const first = round.messages[0]
   const ts = first?.created_at?.slice(5, 16) ?? ''
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]">
-      <div className="flex items-center gap-2 border-b border-[var(--line)] bg-[#FBFBFC] px-3 py-1.5 text-[12px] text-[var(--muted)]">
+    <section
+      data-round={index}
+      className="scroll-mt-3 border-b border-[var(--line)] pb-4 last:border-b-0"
+    >
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-2.5 text-left text-[12px] text-[var(--muted)] hover:bg-[var(--bg)] ${
+          active ? 'bg-[var(--bg)] text-[var(--ink-2)]' : ''
+        }`}
+        onClick={onToggle}
+      >
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+          className={`flex-none transition-transform ${collapsed ? '' : 'rotate-90'}`}
+        >
+          <path d="M9 6l6 6-6 6" />
+        </svg>
         <span className="font-medium text-[var(--ink-2)]">第 {index + 1} 轮</span>
         {round.requestId && <span className="mono">{round.requestId.slice(0, 8)}</span>}
-        <span className="ml-auto">{ts}</span>
-      </div>
-      <div className="flex flex-col gap-3 px-3.5 py-3">
-        {round.messages.map((m) => {
-          const isCustomer = m.role === 'customer'
-          return (
-            <div key={m.message_id} className={`flex flex-col gap-1 ${isCustomer ? 'items-start' : 'items-end'}`}>
-              <div className={`text-[11px] text-[var(--muted)] ${isCustomer ? '' : 'text-right'}`}>
-                {isCustomer ? m.user_name ?? '用户' : m.agent_name ?? 'Agent'}
-              </div>
-              <div
-                className={`max-w-[78%] whitespace-pre-wrap rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
-                  isCustomer
-                    ? 'rounded-tl border border-[var(--line)] bg-white'
-                    : 'rounded-tr border border-[var(--primary-line)] bg-[var(--primary-weak)]'
-                }`}
-              >
-                {m.content}
-              </div>
-              {!isCustomer && m.trace_id && (
-                <div className="flex items-center gap-2">
-                  <button
-                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--primary)] hover:underline"
-                    onClick={() => navigate(`/obs?trace=${encodeURIComponent(m.trace_id!)}&session=${encodeURIComponent(m.session_id)}`)}
-                  >
-                    <TraceIcon size={12} />
-                    查看链路
-                    <span className="mono text-[11px] text-[var(--muted)]">{m.trace_id.slice(0, 8)}…</span>
-                  </button>
+        <span className="ml-auto">{round.messages.length} 条{ts ? ` · ${ts}` : ''}</span>
+      </button>
+      {!collapsed && (
+        <div className="flex flex-col gap-3.5 px-1 pb-1 pt-1.5">
+          {round.messages.map((m) => {
+            const isCustomer = m.role === 'customer'
+            return (
+              <div key={m.message_id} className={`flex flex-col gap-1.5 ${isCustomer ? 'items-start' : 'items-end'}`}>
+                <div className={`flex items-center gap-1.5 text-[12px] text-[var(--muted)] ${isCustomer ? '' : 'flex-row-reverse'}`}>
+                  {isCustomer ? m.user_name ?? '用户' : m.agent_name ?? 'Agent'}
                 </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </div>
+                <div
+                  className={`max-w-[78%] whitespace-pre-wrap rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
+                    isCustomer
+                      ? 'rounded-tl border border-[var(--primary-line)] bg-[var(--primary-weak)]'
+                      : 'rounded-tr border border-[var(--line)] bg-[var(--bg)]'
+                  }`}
+                >
+                  {m.content}
+                </div>
+                {!isCustomer && m.trace_id && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--primary)] hover:underline"
+                      onClick={() => navigate(`/obs?trace=${encodeURIComponent(m.trace_id!)}&session=${encodeURIComponent(m.session_id)}`)}
+                    >
+                      <TraceIcon size={12} />
+                      查看链路
+                      <span className="mono text-[11px] text-[var(--muted)]">{m.trace_id.slice(0, 8)}…</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -522,7 +649,7 @@ function TraceNodeRow({
     <>
       <div
         className={`flex h-[26px] cursor-pointer items-center gap-1.5 rounded px-1.5 ${
-          selected ? 'bg-[var(--primary-weak)]' : 'hover:bg-[#F1F5F9]'
+          selected ? 'bg-[var(--primary-weak)]' : 'hover:bg-[var(--surface)]'
         }`}
         style={{ paddingLeft: depth * 14 + 6 }}
         onClick={() => onSelect(obs.id)}
@@ -620,7 +747,7 @@ function NodeDetail({ obs }: { obs: TraceObservation }) {
         {isWarn && <span className="rounded bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#b45309]">warning</span>}
         <span className="mono ml-auto text-[12px] text-[var(--muted)]">{fmtLatency(obs.latency)}</span>
       </div>
-      <div className="flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto flex max-w-[860px] flex-col gap-4">
           {obs.statusMessage && (
             <div
@@ -759,7 +886,7 @@ function TraceView({ traceId, sessionId }: { traceId: string | null; sessionId: 
   const selected = selectedId ? (obs?.find((o) => o.id === selectedId) ?? null) : null
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* 工具行：traceId 查询 + 复制 */}
       <div className="flex flex-none flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-5 py-2">
         <div className="flex h-[30px] w-[440px] flex-none items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 text-[var(--muted)]">
@@ -805,13 +932,13 @@ function TraceView({ traceId, sessionId }: { traceId: string | null; sessionId: 
         </div>
       ) : loading ? (
         <div className="flex min-h-0 flex-1 gap-px bg-[var(--line)]">
-          <div className="w-[340px] flex-none bg-[var(--surface)] p-3">
+          <div className="rail-secondary-bg w-[300px] flex-none p-3">
             <div className="h-6 animate-pulse rounded bg-[#EEF2F7] mb-1.5" />
             <div className="h-6 animate-pulse rounded bg-[#EEF2F7] ml-4 mb-1.5" />
             <div className="h-6 animate-pulse rounded bg-[#EEF2F7] ml-8 mb-1.5" />
             <div className="h-6 animate-pulse rounded bg-[#EEF2F7] mb-1.5" />
           </div>
-          <div className="flex-1 bg-[var(--bg)] p-6">
+          <div className="flex-1 bg-[var(--surface)] p-6">
             <div className="h-5 w-40 animate-pulse rounded bg-[#EEF2F7]" />
             <div className="mt-4 h-24 animate-pulse rounded-lg bg-[#EEF2F7]" />
             <div className="mt-3 h-24 animate-pulse rounded-lg bg-[#EEF2F7]" />
@@ -835,12 +962,12 @@ function TraceView({ traceId, sessionId }: { traceId: string | null; sessionId: 
       ) : (
         <div className="flex min-h-0 flex-1">
           {/* 左：执行链路树 */}
-          <aside className="flex w-[340px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
+          <aside className="rail-secondary-bg flex min-h-0 w-[300px] flex-none flex-col overflow-hidden border-r border-[var(--line)]">
             <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-2.5">
               <span className="flex-1 text-[14px] font-semibold">执行链路</span>
               <span className="mono text-[12px] text-[var(--muted)]">{obs?.length ?? 0} 节点</span>
             </div>
-            <div className="flex-1 overflow-y-auto px-2 py-1.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
               {tree.map((n) => (
                 <TraceNodeRow key={n.obs.id} node={n} depth={0} selectedId={selectedId} collapsedIds={collapsedIds} onSelect={setSelectedId} onToggle={toggleCollapse} />
               ))}
@@ -855,7 +982,7 @@ function TraceView({ traceId, sessionId }: { traceId: string | null; sessionId: 
           </aside>
 
           {/* 右：节点详情 */}
-          <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--surface)]">
             {selected ? (
               <NodeDetail obs={selected} />
             ) : (

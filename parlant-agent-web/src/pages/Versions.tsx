@@ -44,24 +44,30 @@ export default function Versions() {
 
   useEffect(() => {
     if (!currentAgent || !baseVer || !targetVer || baseVer === targetVer) {
-      setDiff(baseVer && targetVer && baseVer === targetVer ? diffDefinitions(null, null) : null)
-      return
+      const t = setTimeout(() => {
+        setDiff(baseVer && targetVer && baseVer === targetVer ? diffDefinitions(null, null) : null)
+      }, 0)
+      return () => clearTimeout(t)
     }
     let cancelled = false
-    setLoading(true)
-    Promise.all([
-      agentsApi.detail(currentAgent.agent_id, baseVer),
-      agentsApi.detail(currentAgent.agent_id, targetVer),
-    ])
-      .then(([a, b]) => {
-        if (!cancelled) setDiff(diffDefinitions(a.definition, b.definition))
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    const t = setTimeout(() => {
+      if (cancelled) return
+      setLoading(true)
+      Promise.all([
+        agentsApi.detail(currentAgent.agent_id, baseVer),
+        agentsApi.detail(currentAgent.agent_id, targetVer),
+      ])
+        .then(([a, b]) => {
+          if (!cancelled) setDiff(diffDefinitions(a.definition, b.definition))
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }, 0)
     return () => {
       cancelled = true
+      clearTimeout(t)
     }
   }, [currentAgent?.agent_id, baseVer, targetVer]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -71,7 +77,7 @@ export default function Versions() {
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface)]">
       <div className="flex h-[56px] flex-none items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-5">
         <button className="grid h-8 w-8 cursor-pointer place-items-center rounded-md text-[var(--muted)] hover:bg-[#EDF0F4] hover:text-[var(--ink)]" title="返回 Agent 构建" onClick={() => navigate('/build')}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>

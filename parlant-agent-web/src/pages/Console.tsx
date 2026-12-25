@@ -318,10 +318,10 @@ export default function Console() {
 
       <div className="flex min-h-0 flex-1">
         {/* 队列 */}
-        <aside className="flex w-[300px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
+        <aside className="rail-secondary-bg flex w-[300px] flex-none flex-col border-r border-[var(--line)]">
           {/* 状态 tab：待接管 / 我接入的 / 已完结（从顶栏挪到队列上方） */}
           <div className="border-b border-[var(--line)] p-2.5">
-            <div className="flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-0.5">
+            <div className="flex items-center gap-0.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5">
               {(Object.keys(SCOPE_LABEL) as Scope[]).map((s) => (
                 <button
                   key={s}
@@ -334,7 +334,7 @@ export default function Console() {
                 </button>
               ))}
             </div>
-            <div className="mt-2 flex h-[30px] items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 text-[var(--muted)]">
+            <div className="mt-2 flex h-[30px] items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2 text-[var(--muted)]">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M21 21l-4.35-4.35" />
@@ -357,7 +357,7 @@ export default function Console() {
                 className={`mb-0.5 block w-full cursor-pointer rounded-lg border p-2.5 text-left ${
                   activeId === s.session_id
                     ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]'
-                    : 'border-transparent hover:bg-[var(--bg)]'
+                    : 'border-transparent hover:bg-[var(--surface)]'
                 }`}
                 onClick={() => {
                   setParams({ session: s.session_id })
@@ -365,7 +365,7 @@ export default function Console() {
                 }}
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]">
+                  <span className="truncate text-[13px] font-semibold text-[var(--ink)]" title={s.title ?? '未命名会话'}>
                     {s.title ?? '未命名会话'}
                   </span>
                   {scope === 'pending' && (
@@ -417,7 +417,7 @@ export default function Console() {
         </aside>
 
         {/* 会话视图 + 回复区 */}
-        <section className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+        <section className="flex min-w-0 flex-1 flex-col bg-[var(--surface)]">
           {!activeId ? (
             <div className="flex flex-1 items-center justify-center text-[14px] text-[var(--muted)]">
               从左侧队列选择一个会话
@@ -473,10 +473,10 @@ export default function Console() {
                       <div
                         className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
                           m.role === 'customer'
-                            ? 'rounded-tl border border-[var(--line)] bg-[var(--surface)]'
+                            ? 'rounded-tl border border-[var(--primary-line)] bg-[var(--primary-weak)]'
                             : m.sender_type === 'human'
                               ? 'rounded-tr border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)]'
-                              : 'rounded-tr border border-[var(--primary-line)] bg-[var(--primary-weak)]'
+                              : 'rounded-tr border border-[var(--line)] bg-[var(--bg)]'
                         }`}
                       >
                         {m.content}
@@ -512,7 +512,7 @@ export default function Console() {
                         无痕代发
                       </button>
                     </div>
-                    <div className="flex flex-1 items-center rounded-xl border border-[var(--line-strong)] bg-white px-3.5 py-2 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
+                    <div className="flex flex-1 items-center rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 py-2 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
                       <textarea
                         className="max-h-[120px] min-h-[20px] flex-1 resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--ink)] outline-none disabled:opacity-50"
                         rows={1}

@@ -171,7 +171,7 @@ export default function Skills() {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto bg-[var(--surface)] p-6">
         <div className="mx-auto max-w-[1100px]">
           {loading && !skills.length && <div className="py-16 text-center text-[14px] text-[var(--muted)]">加载中…</div>}
           {!loading && !skills.length && (

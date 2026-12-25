@@ -9,7 +9,7 @@ export default function AppLayout() {
     <div className="flex min-h-screen">
       <Sidebar />
       <main
-        className={`${collapsed ? 'ml-16' : 'ml-56'} flex min-w-0 flex-1 flex-col transition-[margin] duration-200`}
+        className={`${collapsed ? 'ml-16' : 'ml-60'} flex min-w-0 flex-1 flex-col transition-[margin] duration-200`}
       >
         <Outlet />
       </main>

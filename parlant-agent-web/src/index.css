@@ -17,6 +17,13 @@
   --warning: #B45309;
   --warning-weak: #FFFBEB;
   --danger: #DC2626;
+  /* 两栏侧边导航渐变：主导航偏冷灰蓝，二级列表近白，形成层次但不抢内容 */
+  --nav-bg-top: #EEF1F9;
+  --nav-bg-mid: #F5F6FB;
+  --nav-bg-bottom: #EFF2F9;
+  --rail-bg-top: #FCFCFE;
+  --rail-bg-bottom: #F7F8FC;
+  --switcher-bg: rgba(255, 255, 255, 0.68);
 }
 
 html, body, #root {
@@ -40,6 +47,15 @@ body {
 }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+
+/* 两栏菜单背景：主导航（Sidebar）与二级栏（构建模块 / 会话列表 / 仿真脚本 / 观测会话）
+ * 使用不同色阶 + 纵向轻渐变，避免两栏同色粘连。 */
+.nav-primary-bg {
+  background: linear-gradient(180deg, var(--nav-bg-top) 0%, var(--nav-bg-mid) 55%, var(--nav-bg-bottom) 100%);
+}
+.rail-secondary-bg {
+  background: linear-gradient(180deg, var(--rail-bg-top) 0%, var(--rail-bg-bottom) 100%);
+}
 
 /* 滚动条收细（工具观感） */
 ::-webkit-scrollbar { width: 8px; height: 8px; }

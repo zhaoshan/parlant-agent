@@ -46,6 +46,8 @@ export default function Simulate() {
   const esRef = useRef<EventSource | null>(null)
   const offsetRef = useRef(0)
   const threadRef = useRef<HTMLDivElement>(null)
+  // 首次进入（每个 Agent 首次拉到会话列表）：自动选中并展示第一条会话详情
+  const autoOpenedRef = useRef<string | null>(null)
 
   const loadSessions = useCallback(() => {
     if (!currentAgent) {
@@ -60,7 +62,10 @@ export default function Simulate() {
   }, [currentAgent])
 
   useEffect(() => {
-    loadSessions()
+    const t = setTimeout(() => {
+      loadSessions()
+    }, 0)
+    return () => clearTimeout(t)
   }, [loadSessions])
 
   useEffect(() => {
@@ -87,32 +92,6 @@ export default function Simulate() {
     return () => clearInterval(t)
   }, [manual, activeId])
 
-  const openSession = useCallback(
-    (sessionId: string, valid: boolean, reason: string | null, mode?: string) => {
-      closeSse()
-      setActiveId(sessionId)
-      setMessages([])
-      setProcessing(false)
-      setManual(mode === 'manual')
-      // 有效性由台账侧判定（status/ended/超时），不依赖 runtime 探活
-      setDeadSession(!valid)
-      setInvalidReason(reason)
-      offsetRef.current = 0
-      // 先拉消息历史（session_messages），再从最后 offset 续 SSE
-      sessionsApi
-        .messages(sessionId)
-        .then((r) => {
-          const ms = r.messages
-          setMessages(ms)
-          const maxOff = Math.max(0, ...ms.map((m) => m.event_offset ?? 0))
-          offsetRef.current = maxOff
-          startSse(sessionId, maxOff)
-        })
-        .catch(() => {})
-    },
-    [],
-  )
-
   const removeSession = async (sessionId: string) => {
     try {
       await sessionsApi.remove(sessionId)
@@ -127,7 +106,7 @@ export default function Simulate() {
     }
   }
 
-  const startSse = (sessionId: string, minOffset: number) => {
+  const startSse = useCallback((sessionId: string, minOffset: number) => {
     const es = new EventSource(sessionsApi.eventsUrl(sessionId, minOffset))
     es.onmessage = (e) => {
       let ev: SseEvent
@@ -195,7 +174,52 @@ export default function Simulate() {
       // EventSource 自动重连；保持连接即可
     }
     esRef.current = es
-  }
+  }, [currentUser.user_name])
+
+  const openSession = useCallback(
+    (sessionId: string, valid: boolean, reason: string | null, mode?: string) => {
+      closeSse()
+      setActiveId(sessionId)
+      setMessages([])
+      setProcessing(false)
+      setManual(mode === 'manual')
+      // 有效性由台账侧判定（status/ended/超时），不依赖 runtime 探活
+      setDeadSession(!valid)
+      setInvalidReason(reason)
+      offsetRef.current = 0
+      // 先拉消息历史（session_messages），再从最后 offset 续 SSE
+      sessionsApi
+        .messages(sessionId)
+        .then((r) => {
+          const ms = r.messages
+          setMessages(ms)
+          const maxOff = Math.max(0, ...ms.map((m) => m.event_offset ?? 0))
+          offsetRef.current = maxOff
+          startSse(sessionId, maxOff)
+        })
+        .catch(() => {})
+    },
+    [startSse],
+  )
+
+  // 首次进入模拟对话：列表已有历史会话时，自动选中第一条并加载对话详情；
+  // 仅在当前 Agent 首次拿到列表时触发一次，不覆盖用户手动选择。
+  useEffect(() => {
+    const agentId = currentAgent?.agent_id
+    if (!agentId || autoOpenedRef.current === agentId) return
+    const agentSessions = sessions.filter((s) => s.agent_id === agentId)
+    if (!agentSessions.length) return
+    if (activeId && agentSessions.some((s) => s.session_id === activeId)) {
+      autoOpenedRef.current = agentId
+      return
+    }
+    const first = agentSessions[0]
+    autoOpenedRef.current = agentId
+    const t = setTimeout(() => {
+      openSession(first.session_id, first.valid, first.invalid_reason, first.mode)
+    }, 0)
+    return () => clearTimeout(t)
+  }, [currentAgent?.agent_id, sessions, activeId, openSession])
 
   const send = async () => {
     const text = input.trim()
@@ -279,8 +303,8 @@ export default function Simulate() {
       <div className="flex min-h-0 flex-1">
         {/* 会话边栏（可收起） */}
         <aside
-          className={`flex w-[268px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)] transition-[margin-left] duration-200 ${
-            sessCollapsed ? '-ml-[268px]' : ''
+          className={`rail-secondary-bg flex w-[300px] flex-none flex-col border-r border-[var(--line)] transition-[margin-left] duration-200 ${
+            sessCollapsed ? '-ml-[300px]' : ''
           }`}
         >
           <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-3">
@@ -292,7 +316,7 @@ export default function Simulate() {
               ＋ 新对话
             </button>
           </div>
-          <div className="mx-3.5 mt-2.5 mb-2 flex h-[30px] items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--bg)] px-2 text-[var(--muted)]">
+          <div className="mx-3.5 mt-2.5 mb-2 flex h-[30px] items-center gap-1.5 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2 text-[var(--muted)]">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <circle cx="11" cy="11" r="7" />
               <path d="M21 21l-4.35-4.35" />
@@ -311,7 +335,7 @@ export default function Simulate() {
                 className={`group mb-0.5 block w-full cursor-pointer rounded-lg border p-2.5 text-left font-sans ${
                   activeId === s.session_id
                     ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]'
-                    : 'border-transparent hover:bg-[var(--bg)]'
+                    : 'border-transparent hover:bg-[var(--surface)]'
                 }`}
                 onClick={() => openSession(s.session_id, s.valid, s.invalid_reason, s.mode)}
               >
@@ -322,7 +346,7 @@ export default function Simulate() {
                         s.valid ? 'bg-[var(--success)]' : 'bg-[var(--muted)]'
                       }`}
                     />
-                    {s.title ?? '未命名会话'}
+                    <span title={s.title ?? '未命名会话'}>{s.title ?? '未命名会话'}</span>
                   </span>
                   {s.agent_status === 'draft' && (
                     <span className="flex-none whitespace-nowrap rounded bg-[var(--warning-weak)] px-1 py-0.5 text-[11px] font-medium text-[var(--warning)]">草稿</span>
@@ -351,7 +375,7 @@ export default function Simulate() {
         </aside>
 
         {/* 对话主区 */}
-        <section className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+        <section className="flex min-w-0 flex-1 flex-col bg-[var(--surface)]">
           {deadSession && (
             <div className="mx-auto mt-3 flex w-[min(720px,calc(100%-2rem))] items-center gap-2 rounded-lg border border-[#E7C08B] bg-[var(--warning-weak)] px-3.5 py-2.5 text-[13px] text-[var(--warning)]">
               <span className="h-1.5 w-1.5 flex-none rounded-full bg-[var(--warning)]" />
@@ -385,10 +409,10 @@ export default function Simulate() {
                   <div
                     className={`max-w-[72%] rounded-xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
                       m.role === 'customer'
-                        ? 'rounded-tl border border-[var(--line)] bg-[var(--surface)]'
+                        ? 'rounded-tl border border-[var(--primary-line)] bg-[var(--primary-weak)]'
                         : isHuman
                           ? 'rounded-tr border border-[var(--warning-line,var(--line))] bg-[var(--warning-weak)]'
-                          : 'rounded-tr border border-[var(--primary-line)] bg-[var(--primary-weak)]'
+                          : 'rounded-tr border border-[var(--line)] bg-[var(--bg)]'
                     }`}
                   >
                     {stripMarker(m.content) || (handoff ? ' ' : m.content)}
@@ -448,7 +472,7 @@ export default function Simulate() {
           {/* composer */}
           <div className="flex-none border-t border-[var(--line)] bg-[var(--surface)] px-8 pb-4 pt-3.5">
             <div className="mx-auto max-w-[720px]">
-              <div className="flex items-center rounded-xl border border-[var(--line-strong)] bg-white px-3.5 py-2.5 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
+              <div className="flex items-center rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 py-2.5 transition focus-within:border-[var(--primary)] focus-within:shadow-[0_0_0_3px_var(--primary-weak)]">
                 <textarea
                   className="max-h-[140px] min-h-[22px] flex-1 resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--ink)] outline-none"
                   rows={1}
@@ -647,42 +671,51 @@ function NewConversationDialog(props: {
   }, [agentId, mode])
 
   useEffect(() => {
-    setEvalInfo({ state: 'checking', total: 0, done: 0, message: '' })
-    refreshEval()
+    const t = setTimeout(() => {
+      setEvalInfo({ state: 'checking', total: 0, done: 0, message: '' })
+      void refreshEval()
+    }, 0)
     const timer = setInterval(refreshEval, 5000)
-    return () => clearInterval(timer)
+    return () => {
+      clearTimeout(t)
+      clearInterval(timer)
+    }
   }, [refreshEval])
 
   // 切换 Agent / 模式时拉取该 agent 对应版本定义里的变量清单（name→type/default 供输入控件）。
   // mode=draft → 草稿定义（无草稿回落已发布）；mode=published → 已发布——与建会话绑定的实例一致。
   useEffect(() => {
     let cancelled = false
-    if (!agentId) {
-      setVarMeta([])
-      return
-    }
-    setVarLoading(true)
-    const loadDef = (v?: string) =>
-      agentsApi
-        .detail(agentId, v)
-        .then((d) => {
-          if (cancelled) return false
-          const def = d.definition as { variables?: { variables?: AgentVariable[] } } | null
-          setVarMeta(def?.variables?.variables ?? [])
-          setOverrides({})
-          return true
-        })
-        .catch(() => false)
-    const wantDraft = mode === 'draft'
-    loadDef(wantDraft ? 'draft' : undefined).then((ok) => {
+    const t = setTimeout(() => {
       if (cancelled) return
-      if (!ok && wantDraft) loadDef(undefined).catch(() => {})  // 无草稿时回落已发布
-      if (!ok && !wantDraft) setVarMeta([])
-    }).finally(() => {
-      if (!cancelled) setVarLoading(false)
-    })
+      if (!agentId) {
+        setVarMeta([])
+        return
+      }
+      setVarLoading(true)
+      const loadDef = (v?: string) =>
+        agentsApi
+          .detail(agentId, v)
+          .then((d) => {
+            if (cancelled) return false
+            const def = d.definition as { variables?: { variables?: AgentVariable[] } } | null
+            setVarMeta(def?.variables?.variables ?? [])
+            setOverrides({})
+            return true
+          })
+          .catch(() => false)
+      const wantDraft = mode === 'draft'
+      loadDef(wantDraft ? 'draft' : undefined).then((ok) => {
+        if (cancelled) return
+        if (!ok && wantDraft) loadDef(undefined).catch(() => {})  // 无草稿时回落已发布
+        if (!ok && !wantDraft) setVarMeta([])
+      }).finally(() => {
+        if (!cancelled) setVarLoading(false)
+      })
+    }, 0)
     return () => {
       cancelled = true
+      clearTimeout(t)
     }
   }, [agentId, mode])
 
