@@ -5,12 +5,12 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import './index.css'
 import AppLayout from './components/AppLayout'
 import AuthBootstrap from './components/AuthBootstrap'
+import AutoSim from './pages/AutoSim'
 import Build from './pages/Build'
 import Console from './pages/Console'
 import Deploy from './pages/Deploy'
 import Home from './pages/Home'
 import Observability from './pages/Observability'
-import Placeholder from './pages/Placeholder'
 import Settings from './pages/Settings'
 import Skills from './pages/Skills'
 import Simulate from './pages/Simulate'
@@ -32,10 +32,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/skills" element={<Skills />} />
             <Route path="/deploy" element={<Deploy />} />
             <Route path="/simulate" element={<Simulate />} />
-            <Route
-              path="/auto-sim"
-              element={<Placeholder title="自动仿真" desc="仿真脚本 + 执行记录（阶段6）" backTo="/simulate" />}
-            />
+            <Route path="/auto-sim" element={<AutoSim />} />
             <Route
               path="/obs"
               element={<Observability />}

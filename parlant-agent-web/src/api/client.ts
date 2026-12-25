@@ -1,7 +1,7 @@
 /** API 客户端：所有请求走 parlant-agent-server（BFF，开发期经 vite 代理 /api → 8081）。 */
 
 import type { BuiltinToolInfo } from './agentDefinition'
-import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, Skill, TraceArtifact, TraceObservation, WidgetDeployment } from './types'
+import type { AgentDetail, AgentInfo, AgentVersionInfo, Customer, Session, SessionLedgerRow, SessionMessage, SettingsInfo, SimConfig, SimConfigInput, SimRun, Skill, TraceArtifact, TraceObservation, WidgetDeployment } from './types'
 import { getRefreshToken, useAuth } from '../store/auth'
 import type { AuthUser } from '../store/auth'
 
@@ -545,6 +545,66 @@ export const diagnosisApi = {
   start: (sessionId: string) =>
     request<{ diagnosis: DiagnosisRecord; reused?: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/diagnosis`,
+      { method: 'POST' },
+    ),
+}
+
+// ---------- 自动仿真（阶段6） ----------
+export const simulationApi = {
+  listConfigs: (agentId: string) =>
+    request<{ configs: SimConfig[]; count: number }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-configs`,
+    ),
+  getConfig: (agentId: string, configId: string) =>
+    request<SimConfig>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-configs/${encodeURIComponent(configId)}`,
+    ),
+  createConfig: (agentId: string, body: SimConfigInput) =>
+    request<SimConfig>(`/api/agents/${encodeURIComponent(agentId)}/sim-configs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  updateConfig: (agentId: string, configId: string, body: SimConfigInput) =>
+    request<SimConfig>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-configs/${encodeURIComponent(configId)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteConfig: (agentId: string, configId: string) =>
+    request<{ deleted: boolean; config_id: string }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-configs/${encodeURIComponent(configId)}`,
+      { method: 'DELETE' },
+    ),
+  startRun: (agentId: string, configId: string) =>
+    request<{ run: SimRun }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-configs/${encodeURIComponent(configId)}/runs`,
+      { method: 'POST' },
+    ),
+  listRuns: (
+    agentId: string,
+    params: { config_id?: string; status?: string; limit?: number; offset?: number } = {},
+  ) => {
+    const q = new URLSearchParams()
+    if (params.config_id) q.set('config_id', params.config_id)
+    if (params.status) q.set('status', params.status)
+    if (params.limit !== undefined) q.set('limit', String(params.limit))
+    if (params.offset !== undefined) q.set('offset', String(params.offset))
+    const qs = q.toString()
+    return request<{ runs: SimRun[]; count: number }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-runs${qs ? `?${qs}` : ''}`,
+    )
+  },
+  getRun: (agentId: string, runId: string) =>
+    request<{ run: SimRun; messages: SessionMessage[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-runs/${encodeURIComponent(runId)}`,
+    ),
+  stopRun: (agentId: string, runId: string) =>
+    request<{ run: SimRun }>(
+      `/api/agents/${encodeURIComponent(agentId)}/sim-runs/${encodeURIComponent(runId)}/stop`,
       { method: 'POST' },
     ),
 }

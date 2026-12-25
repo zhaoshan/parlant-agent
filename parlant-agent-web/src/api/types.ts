@@ -272,3 +272,75 @@ export interface Skill {
   skill_md?: string | null
   file_error?: string | null
 }
+
+// ---------- 自动仿真（阶段6，docs/specs/auto-simulation.md） ----------
+export interface SimConfig {
+  id: string
+  agent_id: string
+  name: string
+  description: string | null
+  customer_name: string
+  customer_id: string | null
+  persona: string
+  scenario: string
+  goals: string
+  end_condition: string
+  opening_message: string | null
+  variables: Record<string, unknown>
+  mode: 'published' | 'draft'
+  max_turns: number
+  turn_timeout_seconds: number
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SimConfigInput {
+  name: string
+  description?: string | null
+  customer_name: string
+  customer_id?: string | null
+  persona: string
+  scenario: string
+  goals: string
+  end_condition: string
+  opening_message?: string | null
+  variables: Record<string, unknown>
+  mode: 'published' | 'draft'
+  max_turns: number
+  turn_timeout_seconds: number
+}
+
+export interface SimTurn {
+  turn_index: number
+  request_id: string
+  customer_message: string
+  customer_reason?: string
+  agent_message: string
+  trace_id: string | null
+  agent_message_id?: string
+  status: 'answered' | 'timeout' | string
+}
+
+export interface SimRun {
+  id: string
+  agent_id: string
+  config_id: string
+  config_name: string | null
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'stopped' | string
+  stop_requested: boolean
+  session_id: string | null
+  customer_id: string | null
+  mode: string
+  turn_count: number
+  max_turns: number
+  turns: SimTurn[]
+  end_reason: string | null
+  error: string | null
+  progress: { stage?: string; turn?: number; max_turns?: number }
+  requested_by?: string | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  updated_at: string
+}
