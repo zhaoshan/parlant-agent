@@ -18,7 +18,7 @@ from app.models.skill import Skill
 
 SKILL_COLUMNS = (
     "id", "name", "description", "version", "category", "tags", "source", "scope", "is_preset", "owner", "slug",
-    "required_env_vars", "frontmatter", "output_contract", "files", "file_count", "total_size", "storage_prefix",
+    "required_env_vars", "frontmatter", "evidence_fusion", "output_contract", "files", "file_count", "total_size", "storage_prefix",
     "status", "created_by", "updated_by", "created_at", "updated_at",
 )
 
@@ -42,6 +42,7 @@ def _row_to_dict(row: Skill) -> dict[str, Any]:
         "slug": row.slug,
         "required_env_vars": row.required_env_vars or [],
         "frontmatter": row.frontmatter or {},
+        "evidence_fusion": bool(getattr(row, "evidence_fusion", False)),
         "output_contract": getattr(row, "output_contract", None),
         "files": row.files or [],
         "file_count": row.file_count,
@@ -87,6 +88,19 @@ class SkillRepository:
                 await conn.execute(
                     text("ALTER TABLE skills ADD COLUMN output_contract JSON NULL")
                 )
+            if "evidence_fusion" not in cols:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE skills ADD COLUMN evidence_fusion TINYINT(1) NOT NULL DEFAULT 0"
+                    )
+                )
+                # 存量数据迁移：当前仅 eastmoney_financial_search 默认参与证据融合
+                await conn.execute(
+                    text(
+                        "UPDATE skills SET evidence_fusion = 1 "
+                        "WHERE name = 'eastmoney_financial_search'"
+                    )
+                )
 
     # ------------------------------------------------------------ 写
     async def create(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +119,7 @@ class SkillRepository:
             slug=data.get("slug"),
             required_env_vars=data.get("required_env_vars") or [],
             frontmatter=data.get("frontmatter") or {},
+            evidence_fusion=bool(data.get("evidence_fusion", False)),
             output_contract=data.get("output_contract"),
             files=data.get("files") or [],
             file_count=data.get("file_count", 0),
@@ -127,7 +142,7 @@ class SkillRepository:
         values: dict[str, Any] = {"updated_at": _utcnow()}
         for key in (
             "description", "version", "category", "tags", "source", "scope", "is_preset", "owner", "slug",
-            "required_env_vars", "frontmatter", "output_contract", "files", "file_count", "total_size",
+            "required_env_vars", "frontmatter", "evidence_fusion", "output_contract", "files", "file_count", "total_size",
             "storage_prefix", "status", "updated_by",
         ):
             if key in data:
@@ -159,7 +174,7 @@ class SkillRepository:
     async def update(self, skill_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
         """更新可编辑元数据（description/category/tags/status）。"""
         values: dict[str, Any] = {"updated_at": _utcnow()}
-        for key in ("description", "category", "tags", "status", "updated_by"):
+        for key in ("description", "category", "tags", "status", "evidence_fusion", "updated_by"):
             if key in data:
                 values[key] = data[key]
         async with self._mysql.session_factory() as session:

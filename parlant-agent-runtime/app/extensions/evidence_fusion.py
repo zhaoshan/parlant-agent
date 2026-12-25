@@ -1,7 +1,11 @@
 """证据融合 hook（B 类：EngineHooks 官方扩展点，docs/specs/evidence-fusion.md 阶段1）。
 
 在 ``on_generating_messages`` 链中于 retrieval hook 之后执行：
-收集本轮可融合的 tool_events（tavily_search / invoke_skill / RAGFlow retriever）→
+仅收集本轮可融合的 tool_events：
+- RAGFlow 检索器返回（metadata.retriever_id）
+- tavily_search 预置工具返回
+- 配置了 evidence_fusion=true 的技能 invoke_skill 返回（当前仅 eastmoney_financial_search）
+其它工具调用默认不融合、完整保留原始 tool event。
 归一化 → 去重/相关性过滤 → 紧凑统一证据块替换原事件 → Langfuse span/日志。
 
 失败安全：解析/打分/注入异常时保留原始 tool_events，不阻断对话；enabled=false no-op。
@@ -28,7 +32,6 @@ from app.services.evidence_fusion import (
 from app.services.evidence_normalize import (
     EvidenceItem,
     NormalizeResult,
-    normalize_generic_tool,
     normalize_retriever,
     normalize_skill,
     normalize_tavily,
@@ -36,17 +39,6 @@ from app.services.evidence_normalize import (
 from app.utils.log_format import log_info, log_warning, trace_id_for_context
 
 logger = structlog.get_logger()
-
-# 非证据型内置工具（不参与证据融合）
-_IGNORED_TOOL_NAMES = frozenset(
-    {
-        "journey_node_counter",
-        "variable_update",
-        "transfer_to_human",
-        "evidence_fusion",
-    }
-)
-
 
 def _event_calls(event: Any) -> list[dict[str, Any]]:
     data = getattr(event, "data", None)
@@ -72,13 +64,17 @@ def _classify_event(event: Any) -> tuple[str, str, Any, Any] | None:
         metadata: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
         rid = str(metadata.get("retriever_id") or "")
         if rid:
+            # RAGFlow / 检索器返回：参与融合
             return ("retriever", tool_name or rid, data, metadata)
-        if tool_name in ("tavily_search", "invoke_skill"):
-            return (tool_name, tool_name, data, metadata)
-        if tool_name in _IGNORED_TOOL_NAMES:
+        if tool_name == "tavily_search":
+            return ("tavily_search", tool_name, data, metadata)
+        if tool_name == "invoke_skill":
+            # 仅技能显式配置 evidence_fusion=true 才融合；false/缺省完整保留原始结果
+            if isinstance(data, dict) and data.get("evidence_fusion") is True:
+                return ("invoke_skill", tool_name, data, metadata)
             return None
-        # remote/其他自定义工具：通用结果归一化纳入融合
-        return ("remote_tool", tool_name, data, metadata)
+        # 其它工具调用（remote / place_order / get_products / variable_update ...）默认不融合
+        return None
     return None
 
 
@@ -118,12 +114,6 @@ def _normalize_event(
         if res.parse_mode == "skipped":
             return None, False
         return res, True
-    if kind == "remote_tool":
-        if isinstance(data, dict) and data.get("error"):
-            return None, False
-        return normalize_generic_tool(
-            data, source=f"tool:{label}", max_items=config_max_items
-        ), True
     return None, False
 
 
@@ -180,8 +170,6 @@ async def on_generating_messages(
             log_source = label
             if kind == "invoke_skill" and isinstance(data, dict) and data.get("skill"):
                 log_source = f"skill:{data['skill']}"
-            elif kind == "remote_tool":
-                log_source = f"tool:{label}"
             if kind == "retriever":
                 rid = str(metadata.get("retriever_id") or "")
                 res = normalize_retriever(data, retriever_id=rid, title=label, source=f"retriever:{label}")

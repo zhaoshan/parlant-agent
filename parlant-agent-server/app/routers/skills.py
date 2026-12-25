@@ -41,6 +41,7 @@ class SkillUpdateBody(BaseModel):
     category: str | None = None
     tags: list[str] | None = None
     status: str | None = Field(default=None, description="active | disabled")
+    evidence_fusion: bool | None = Field(default=None, description="输出是否参与证据融合（false=完整保留）")
 
 
 @skills_router.get("")
@@ -236,6 +237,7 @@ async def update_skill(
             category=body.category,
             tags=body.tags,
             status=body.status,
+            evidence_fusion=body.evidence_fusion,
             operator=ctx.user_id,
         )
     except SkillError as exc:

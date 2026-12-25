@@ -2,7 +2,8 @@
 
 > 实施状态：**阶段 1 已实现**（2026-12-23）——server 技能输出契约（JSON Schema/adapter/sample 预检、采集层结构化截断）、runtime 归一化/去重/确定性打分过滤/注入替换/span/配置/测试。
 > **阶段 2 已实现（2026-12-24，默认关闭 `use_llm_judge=false`）**：取消通用文本确定性冲突判定；实现 **LLM 单次批量语义冲突判定 + 代码回查校验**（`use_llm_judge` 默认 false；失败/超时/非法 JSON 降级为 `ok`）；实现 MySQL `platform_settings`（乐观锁 version/409/`SETTINGS_WRITE`）+ runtime 拉取 TTL 缓存 + 优先级 Agent 定义 > 平台配置 > env。
-> **阶段 3 已实现（2026-12-24）**：Settings 页「平台配置 / Agent 配置（草稿）」两部分 UI；技能详情输出契约编辑 + 试运行解析预览；可选 LLM reranker（`use_llm_rerank=false` 默认关闭）；remote 工具结果纳入通用归一化/融合。
+> **阶段 3 已实现（2026-12-24）**：Settings 页「平台配置 / Agent 配置（草稿）」两部分 UI；技能详情输出契约编辑 + 试运行解析预览；可选 LLM reranker（`use_llm_rerank=false` 默认关闭）。
+> **2026-12-25 收敛融合范围**：仅 RAGFlow 检索器返回、`tavily_search`、以及技能配置 `evidence_fusion=true` 的 `invoke_skill` 结果参与融合（当前仅 `eastmoney_financial_search` 开启）；其它工具（remote HTTP / place_order / get_customer_profile 等）默认完整保留原始 tool event。
 
 > 目标：对 `tavily_search`、RAGFlow 检索器（global / guideline / journey state）、`invoke_skill` 三类结果统一做
 > **归一化 → 相关性打分/过滤/去重 → 多信源融合与冲突判定 → 注入 LLM**，去掉低相关结果、综合多信源取高置信结论，
@@ -13,10 +14,10 @@
 
 ## 1. 范围
 
-- **输入参与融合**：`tavily_search`、`ragflow_http` 检索器结果（`metadata.retriever_id`）、`invoke_skill`（script / llm 模式）成功输出。
-- **暂不参与**：`journey_node_counter`、`variable_update`、`transfer_to_human`、失败/带 `error` 的 ToolResult（原样保留给 LLM 说明）。
+- **输入参与融合**：`tavily_search`、`ragflow_http` 检索器结果（`metadata.retriever_id`）、配置 `evidence_fusion=true` 的 `invoke_skill`（script / llm 模式）成功输出（缺省 false=完整保留；当前仅 `eastmoney_financial_search` 开启）。
+- **不参与**：其它工具调用（remote HTTP 自定义工具、`place_order`、`get_customer_profile`、`variable_update`、`journey_node_counter`、`transfer_to_human` 等）、失败/带 `error` 的 ToolResult —— 原样保留给 LLM。
 - **不做**：用 LLM 将技能输出转换成统一契约（转换必须确定性）；本阶段不改造所有存量技能代码，契约是可选增强 + 通用兜底。
-- **可选后续**：remote HTTP 工具纳入、LLM reranker、批量/离线评估。
+- **可选后续**：LLM reranker、批量/离线评估。
 
 ## 2. 总体架构
 
@@ -114,7 +115,7 @@ output_contract:
 
 ### 3.3 技能返回路径
 
-- `invoke_skill` 成功（`status=ok`）才进入融合；失败（`status=failed` / 带 `error` / HTTP 错误结构化 payload）原样保留。
+- `invoke_skill` 仅当技能配置 `evidence_fusion=true` 且 `status=ok` 才进入融合；失败或未开启融合的技能结果原样保留。skill 的 `evidence_fusion` 配置存 MySQL `skills.evidence_fusion`，invoke/试运行/LLM plan 返回体中透传该布尔值供 runtime 判定。
 - server 内部 invoke 成功响应增加可选字段：`output_contract`（契约）与 `structured`（若 `output` 可解析为 JSON）；保留原始 `output`/`truncated`，不改既有字段语义。
 - runtime `invoke_skill` 把 `output`、`output_contract`、`structured` 原样放入 ToolResult.data；normalizer 优先用 `structured`，否则解析 `output`。
 - 脚本约定（文档化，非强制）：业务 JSON 写 stdout、日志写 stderr，降低解析失败率；server 已分别捕获 stdout/stderr（stderr 仅排障保留，不入融合）。
@@ -225,8 +226,8 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 
 ### 5.4 注入与替换
 
-- 在 `on_generating_messages`（retrieval 之后）：收集本轮可融合的 `tool_events`（识别 `tavily_search`、`invoke_skill`、`metadata.retriever_id` 的检索器事件）。
-- 将被融合事件的 `result.data` 替换为紧凑统一证据块（`{"evidence_fusion": {...}}` 或 canonical + directive），保证 LLM 不再看到被丢弃的低分原文；失败/非融合事件原样保留。
+- 在 `on_generating_messages`（retrieval 之后）：仅收集本轮可融合的 `tool_events`：`tavily_search`、`metadata.retriever_id` 的检索器事件、`invoke_skill` 且返回 `evidence_fusion=true` 的事件。
+- 将被融合事件的 `result.data` 替换为紧凑统一证据块（`{"evidence_fusion": {...}}` 或 canonical + directive），保证 LLM 不再看到被丢弃的低分原文；失败/非融合事件（包括所有其它工具调用）原样保留。
 - 注入块大小硬上限（`max_prompt_chars` 默认 12000 字符，超出按分数截断并标 `truncated`），解决长 prompt。
 - 开关 `enabled=false` 时 hook 直接 no-op，行为与今天完全一致；融合过程任何异常 `try/except` 记录 warning 并保持原始 tool_events 不变。
 
@@ -314,7 +315,8 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 - **AC-EVID-13**：WHEN normalizer/打分/LLM 判定任一阶段抛异常，THE SYSTEM SHALL 捕获降级并保证原始对话不中断、原始证据可用。
 - **AC-EVID-14**：WHEN 读取有效融合配置，THE SYSTEM SHALL 按 Agent 定义 > 平台配置（MySQL）> env 默认解析并校验范围；WHEN 平台配置并发更新版本不匹配，THE SYSTEM SHALL 返回 409。
 - **AC-EVID-15**：WHEN 旧版 Agent 定义不含 `evidence_fusion`，THE SYSTEM SHALL 使用默认配置正常加载运行（向后兼容）。
-- **AC-EVID-23**：WHEN remote/自定义工具产生 ToolResult（非失败），THE SYSTEM SHALL 以通用 JSON/文本适配纳入 evidence_fusion（`source=tool:<name>`），保留无关内置工具事件；WHERE `use_llm_rerank=true`，THE SYSTEM SHALL 单次批量 LLM 打分并与原 final_score 混合重排（失败/超时保持原排序，记 warning；默认 false 不调用）。
+- **AC-EVID-23**：THE SYSTEM SHALL 仅融合 RAGFlow 检索器返回、`tavily_search` 返回、以及 skill 配置 `evidence_fusion=true` 的 `invoke_skill` 成功结果；其它工具调用（remote HTTP / 业务工具 / 内置工具）与未开启融合的 skill SHALL 完整保留原始 tool event；WHERE `use_llm_rerank=true`，THE SYSTEM SHALL 单次批量 LLM 打分并与原 final_score 混合重排（失败/超时保持原排序，记 warning；默认 false 不调用）。
+- **AC-EVID-26**：技能 SHALL 支持布尔配置 `evidence_fusion`（默认 false=完整保留原始结果；true=参与融合）；TRUE 时 `invoke`/试运行/LLM plan 返回体携带 `evidence_fusion=true` 供 runtime 判定；非预置技能可通过 `PUT /api/skills/{id}` 修改，预置技能保持只读（403）；存量迁移仅 `eastmoney_financial_search` 默认设为 true。
 - **AC-EVID-24**：THE SYSTEM SHALL 提供技能输出契约编辑（`PUT /api/skills/{id}/output-contract`，预置技能 403、非法契约 `SKILL_INVALID_SPEC`）与解析预览（`POST /api/skills/{id}/parse-preview`），web 技能详情支持编辑契约并在试运行后展示解析预览（items 摘要/拒绝数/parse_mode）。
 - **AC-EVID-25**：Settings 页 SHALL 使用横向 tab 分为「系统配置」「Agent 配置」；系统配置展示运行时/可观测信息（不提供平台 evidence_fusion 变更入口）；Agent 配置 tab 提供「检索结果融合配置」（编辑草稿定义 evidence_fusion，保存 draft 经构建页发布生效）与当前 Agent 信息/删除；配置项以中文名+英文 key（如「检索项最大字符数(max_item_chars)」）展示当前生效值，提供「恢复默认配置」一键清除覆盖；布尔项以 启用/关闭 直接展示当前值，不出现“继承（不覆盖）”文案。
 - **AC-EVID-22**：THE SYSTEM SHALL 在 `evidence_fusion` 中记录并输出去重/embedding/打分/证据块构建/注入子阶段耗时（`dedupe_ms / embedding_ms / scoring_ms / block_ms / inject_ms`）与归一化耗时（`normalization_ms`），写入日志与 Langfuse span metadata，便于定位全链路耗时瓶颈。
@@ -338,9 +340,10 @@ final_score = α·source_score + β·embedding_sim + γ·multi_source + δ·rece
 | 20 | `runtime/tests/test_evidence_fusion_hook.py`（技能解析降级 warning、失败技能 skipped_events） |
 | 21 | `runtime/tests/test_log_format.py` + `test_evidence_fusion*.py`（统一日志前缀、去重详情与 50 字预览） |
 | 22 | `runtime/tests/test_evidence_fusion*.py`（子阶段计时字段/日志/span） |
-| 23 | `runtime/tests/test_evidence_judge.py` + `test_evidence_fusion_hook.py`（remote 工具纳入、LLM reranker 开关/重排） |
+| 23 | `runtime/tests/test_evidence_fusion_hook.py`（仅 retriever/tavily/evidence_fusion=true 技能融合、其它工具保留、LLM reranker 开关/重排） |
 | 24 | `server/tests/test_skill_output_contract.py` + `web/src/pages/Skills.test.tsx`（契约编辑/预览） |
 | 25 | `web/src/components/EvidenceFusionEditor.test.tsx`（配置编辑器/继承/权重校验提示） |
+| 26 | `server/tests/test_skill_evidence_fusion.py` + `web/src/pages/Skills.test.tsx`（技能 evidence_fusion 配置/迁移/UI） |
 | 12-13 | `runtime/tests/test_evidence_fusion.py`（span 属性、异常降级） |
 | 14-16 | `server/tests/test_platform_settings.py` + `runtime/tests/test_evidence_config.py`（优先级/校验/409/权限/兼容） |
 

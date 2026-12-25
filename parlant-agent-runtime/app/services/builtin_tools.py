@@ -288,6 +288,10 @@ async def _resolve_skill_plan_result(data: dict[str, Any], skill: str, input_tex
         contract = data.get("output_contract")
         if isinstance(result, dict) and isinstance(contract, dict):
             result = {**result, "output_contract": contract}
+        # 透传技能的证据融合开关（false/缺省=完整保留原始输出，不参与融合）
+        evidence_fusion = data.get("evidence_fusion")
+        if isinstance(result, dict) and evidence_fusion is not None:
+            result = {**result, "evidence_fusion": bool(evidence_fusion)}
         return result
     return data
 

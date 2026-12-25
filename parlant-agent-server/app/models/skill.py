@@ -55,6 +55,8 @@ class Skill(Base):
     required_env_vars: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     # 原始 frontmatter（license/compatibility/metadata/credentials 等原样留存）
     frontmatter: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # 技能输出是否参与 evidence_fusion（true=融合为统一证据块；false=完整保留 invoke_skill 原始结果）
+    evidence_fusion: Mapped[bool] = mapped_column(Boolean, default=False)
     # 输出契约（frontmatter output_contract / output_contract.json；可选，兼容老技能）
     # 结构见 app/services/skill_contract.py 与 docs/specs/evidence-fusion.md
     output_contract: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

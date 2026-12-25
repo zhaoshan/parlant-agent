@@ -250,6 +250,8 @@ export interface Skill {
   source: 'preset' | 'manual' | 'zip' | string
   /** 作用域：agent=Agent 级（可被 invoke_skill 调用）/ system=系统级（仅平台内部） */
   scope?: 'agent' | 'system' | string
+  /** 输出是否参与 evidence_fusion（true=融合；false=完整保留 invoke_skill 原始结果） */
+  evidence_fusion?: boolean
   /** 输出契约（frontmatter output_contract / output_contract.json；可选） */
   output_contract?: Record<string, unknown> | null
   /** 是否系统预置（预置技能不允许界面修改/删除，后端也拦截） */

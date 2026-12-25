@@ -22,12 +22,12 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.boundary import MinioClient  # noqa: E402
-from app.config import get_settings  # noqa: E402
-from app.databases import MySqlConnection  # noqa: E402
-from app.models.skill import SOURCE_PRESET  # noqa: E402
-from app.repository.skill_repository import SkillRepository  # noqa: E402
-from app.services.skills import SkillService  # noqa: E402
+from app.boundary import MinioClient
+from app.config import get_settings
+from app.databases import MySqlConnection
+from app.models.skill import SOURCE_PRESET
+from app.repository.skill_repository import SkillRepository
+from app.services.skills import SkillService
 
 GH_API = "https://api.github.com/repos/meission/eastmoney/contents"
 GH_REF = "master"
@@ -192,6 +192,7 @@ async def main() -> None:
                 tags=["东方财富", "金融数据"],
                 overwrite=True,
                 source=SOURCE_PRESET,
+                evidence_fusion=(d == "financial-search"),
                 operator="seed",
             )
             print(f"✅ seeded {row['name']} v{row['version']} id={row['id']} files={row['file_count']}")

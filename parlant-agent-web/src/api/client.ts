@@ -366,6 +366,7 @@ export interface SkillUpdateBody {
   category?: string
   tags?: string[]
   status?: string
+  evidence_fusion?: boolean
 }
 
 export const skillsApi = {

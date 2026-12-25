@@ -407,6 +407,12 @@ export default function Skills() {
                 <span>更新：{fmtTime(detail.updated_at)}</span>
                 <span>存储前缀：<span className="mono text-[var(--ink-2)]">{detail.storage_prefix || '—'}</span></span>
                 <span>状态：{detail.status}</span>
+                <span>
+                  证据融合：
+                  <span className={detail.evidence_fusion ? 'text-[var(--primary)]' : 'text-[var(--ink-2)]'}>
+                    {detail.evidence_fusion ? '参与融合' : '完整保留原始结果'}
+                  </span>
+                </span>
               </div>
             </div>
 
@@ -637,6 +643,7 @@ function EditDialog({ skill, onClose, onUpdated }: { skill: Skill; onClose: () =
   const [category, setCategory] = useState(skill.category ?? '')
   const [tagsText, setTagsText] = useState((skill.tags ?? []).join(', '))
   const [status, setStatus] = useState(skill.status || 'active')
+  const [evidenceFusion, setEvidenceFusion] = useState(Boolean(skill.evidence_fusion))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -649,6 +656,7 @@ function EditDialog({ skill, onClose, onUpdated }: { skill: Skill; onClose: () =
         category,
         tags: tagsText.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
         status,
+        evidence_fusion: evidenceFusion,
       }
       const s = await skillsApi.update(skill.id, body)
       onUpdated(s)
@@ -677,6 +685,17 @@ function EditDialog({ skill, onClose, onUpdated }: { skill: Skill; onClose: () =
         <select className={`${inputCls} cursor-pointer`} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="active">active（启用）</option>
           <option value="disabled">disabled（停用）</option>
+        </select>
+      </Field>
+      <Field label="证据融合">
+        <select
+          aria-label="证据融合"
+          className={`${inputCls} cursor-pointer`}
+          value={evidenceFusion ? 'merge' : 'keep'}
+          onChange={(e) => setEvidenceFusion(e.target.value === 'merge')}
+        >
+          <option value="keep">完整保留原始结果</option>
+          <option value="merge">参与证据融合</option>
         </select>
       </Field>
       <div className="mt-4 flex justify-end gap-2">

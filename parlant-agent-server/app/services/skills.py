@@ -636,6 +636,7 @@ class SkillService:
         tags: list[str] | None = None,
         version: str = "1.0.0",
         scope: str = SCOPE_AGENT,
+        evidence_fusion: bool = False,
         operator: str | None = None,
     ) -> dict[str, Any]:
         if scope not in SCOPES:
@@ -665,6 +666,7 @@ class SkillService:
                 "scope": scope,
                 "required_env_vars": [],
                 "frontmatter": {"name": name, "description": description},
+                "evidence_fusion": bool(evidence_fusion),
                 "files": manifest,
                 "file_count": len(manifest),
                 "total_size": sum(f["size"] for f in manifest),
@@ -687,6 +689,7 @@ class SkillService:
         source: str = SOURCE_ZIP,
         scope: str = SCOPE_AGENT,
         preset: bool | None = None,
+        evidence_fusion: bool | None = None,
         operator: str | None = None,
     ) -> dict[str, Any]:
         if scope not in SCOPES:
@@ -752,6 +755,11 @@ class SkillService:
             "slug": meta.get("slug"),
             "required_env_vars": required_env_vars,
             "frontmatter": fm,
+            "evidence_fusion": (
+                bool(evidence_fusion)
+                if evidence_fusion is not None
+                else bool(existing.get("evidence_fusion", False)) if existing else False
+            ),
             "output_contract": preflight.get("output_contract"),
             "files": manifest,
             "file_count": len(manifest),
@@ -802,6 +810,7 @@ class SkillService:
         category: str | None = None,
         tags: list[str] | None = None,
         status: str | None = None,
+        evidence_fusion: bool | None = None,
         operator: str | None = None,
     ) -> dict[str, Any]:
         row = await self._repo.get(skill_id)
@@ -820,6 +829,8 @@ class SkillService:
             data["tags"] = tags
         if status is not None:
             data["status"] = status
+        if evidence_fusion is not None:
+            data["evidence_fusion"] = bool(evidence_fusion)
         if operator is not None:
             data["updated_by"] = operator
         updated = await self._repo.update(skill_id, data)
@@ -978,6 +989,7 @@ class SkillService:
             "truncated": truncated,
             "output_empty": output_empty,
             "warnings": warnings,
+            "evidence_fusion": bool(row.get("evidence_fusion", False)),
         }
         if row.get("output_contract"):
             result["output_contract"] = row["output_contract"]
@@ -1008,6 +1020,7 @@ class SkillService:
             "instructions": instructions,
             "input": input_text,
             "timeout_seconds": spec["timeout_seconds"],
+            "evidence_fusion": bool(row.get("evidence_fusion", False)),
         }
         if row.get("output_contract"):
             plan["output_contract"] = row["output_contract"]

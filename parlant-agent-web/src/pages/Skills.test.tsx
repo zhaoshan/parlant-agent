@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   test: vi.fn(),
   parsePreview: vi.fn(),
   updateContract: vi.fn(),
+  update: vi.fn(),
 }))
 
 vi.mock('../api/client', () => ({
@@ -20,9 +21,9 @@ vi.mock('../api/client', () => ({
     test: mocks.test,
     parsePreview: mocks.parsePreview,
     updateContract: mocks.updateContract,
+    update: mocks.update,
     download: vi.fn(),
     remove: vi.fn(),
-    update: vi.fn(),
     create: vi.fn(),
     importZip: vi.fn(),
     file: vi.fn(),
@@ -135,6 +136,33 @@ describe('Skills detail preflight & test run', () => {
     fireEvent.click(screen.getByRole('button', { name: '试运行' }))
     expect(await screen.findByText(/文本型技能（LLM 模式）/)).toBeInTheDocument()
     expect(screen.getByText(/1\. 先分析/)).toBeInTheDocument()
+  })
+
+  it('edits evidence fusion setting for non-preset skill__AC_EVID_26', async () => {
+    const editable = {
+      ...skill,
+      id: 'skl_3',
+      name: 'custom_skill',
+      is_preset: false,
+      source: 'manual',
+      evidence_fusion: false,
+    }
+    mocks.list.mockResolvedValueOnce({ skills: [editable], count: 1 })
+    mocks.detail.mockResolvedValueOnce({ ...editable, skill_md: '# doc' })
+    mocks.update.mockResolvedValueOnce({ ...editable, evidence_fusion: true })
+    render(<Skills />)
+    fireEvent.click(await screen.findByText('custom_skill'))
+    await screen.findByText('执行检查')
+    expect(screen.getByText('完整保留原始结果')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '编辑元数据' }))
+    fireEvent.change(screen.getByLabelText('证据融合'), { target: { value: 'merge' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await vi.waitFor(() =>
+      expect(mocks.update).toHaveBeenCalledWith(
+        'skl_3',
+        expect.objectContaining({ evidence_fusion: true }),
+      ),
+    )
   })
 
   it('shows system scope badge__AC_SCOPE_06', async () => {

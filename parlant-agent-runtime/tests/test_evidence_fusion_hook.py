@@ -160,6 +160,7 @@ async def test_hook_replaces_events_and_emits_span__AC_EVID_11(monkeypatch: Any)
         {
             "status": "ok",
             "skill": "eastmoney_financial_search",
+            "evidence_fusion": True,
             "output": json.dumps(
                 {"results": [{"title": "北交所新闻", "content": "正式修订", "url": "https://ex.test/3"}]},
                 ensure_ascii=False,
@@ -170,8 +171,17 @@ async def test_hook_replaces_events_and_emits_span__AC_EVID_11(monkeypatch: Any)
         "built-in:invoke_skill",
         {"status": "failed", "skill": "broken", "error": "boom"},
     )
+    kept_skill = _event(
+        "built-in:invoke_skill",
+        {
+            "status": "ok",
+            "skill": "eastmoney_financial_data",
+            "evidence_fusion": False,
+            "output": json.dumps({"data": {"price": 12.3}}, ensure_ascii=False),
+        },
+    )
     other_tool = _event("built-in:variable_update", {"status": "done"})
-    ctx = _FakeContext([tavily, retriever, skill, failed_skill, other_tool])
+    ctx = _FakeContext([tavily, retriever, skill, failed_skill, kept_skill, other_tool])
 
     res = await ef.on_generating_messages(cast(Any, ctx))
     assert res.name == "CALL_NEXT"
@@ -183,7 +193,7 @@ async def test_hook_replaces_events_and_emits_span__AC_EVID_11(monkeypatch: Any)
     assert kinds.count("built-in:evidence_fusion") == 1
     assert "built-in:tavily_search" not in kinds
     assert "built-in:行业研报" not in kinds
-    assert kinds.count("built-in:invoke_skill") == 1  # 仅失败技能保留
+    assert kinds.count("built-in:invoke_skill") == 2  # 失败技能 + 未开启融合的技能原样保留
     assert "built-in:variable_update" in kinds
     fused = next(
         e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
@@ -440,6 +450,7 @@ async def test_skill_parse_degraded_and_failed_skill_logs__AC_EVID_20(monkeypatc
                 {
                     "status": "ok",
                     "skill": "broken_json_skill",
+                    "evidence_fusion": True,
                     "output": "第一段结果说明\n\n第二段结果说明",
                     "output_contract": {"format": "json"},
                 },
@@ -449,6 +460,7 @@ async def test_skill_parse_degraded_and_failed_skill_logs__AC_EVID_20(monkeypatc
                 {
                     "status": "failed",
                     "skill": "timeout_skill",
+                    "evidence_fusion": True,
                     "error_code": "SKILL_TIMEOUT",
                     "error": "技能执行超时（30s）",
                 },
@@ -641,7 +653,7 @@ async def test_llm_judge_fallback_keeps_ok_and_logs_warning__AC_EVID_10(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_remote_tool_evidence_included_in_fusion__AC_EVID_23(monkeypatch: Any) -> None:
+async def test_only_retriever_tavily_and_enabled_skill_fuse__AC_EVID_23(monkeypatch: Any) -> None:
     _install(monkeypatch, _definition(enabled=True, use_embedding=False, min_final_score=0.1, top_k=5))
     ctx = _FakeContext(
         [
@@ -649,19 +661,56 @@ async def test_remote_tool_evidence_included_in_fusion__AC_EVID_23(monkeypatch: 
                 "built-in:custom_company_lookup",
                 {"results": [{"title": "远程工具结果", "content": "自定义工具正文", "url": "https://ex.test/r1"}]},
             ),
+            _event(
+                "built-in:invoke_skill",
+                {
+                    "status": "ok",
+                    "skill": "eastmoney_financial_search",
+                    "evidence_fusion": True,
+                    "output": json.dumps({"results": [{"title": "融合技能结果", "content": "技能正文"}]}, ensure_ascii=False),
+                },
+            ),
+            _event(
+                "built-in:invoke_skill",
+                {
+                    "status": "ok",
+                    "skill": "eastmoney_select_stock",
+                    "evidence_fusion": False,
+                    "output": json.dumps({"results": [{"title": "完整保留技能结果", "content": "选股正文"}]}, ensure_ascii=False),
+                },
+            ),
+            _event(
+                "built-in:行业研报",
+                {"results": [{"title": "检索器结果", "content": "研报正文", "url": "https://ex.test/r2"}]},
+                metadata={"retriever_id": "rtr_1"},
+            ),
+            _event(
+                "built-in:tavily_search",
+                {"results": [{"title": "Tavily 结果", "content": "新闻正文", "url": "https://ex.test/r3"}]},
+            ),
             _event("built-in:variable_update", {"status": "ok"}),
         ]
     )
     await ef.on_generating_messages(cast(Any, ctx))
     kinds = [e.data["tool_calls"][0]["tool_id"] for e in ctx.state.tool_events]
-    assert "built-in:evidence_fusion" in kinds
+    assert kinds.count("built-in:evidence_fusion") == 1
+    # 只融合 retriever / tavily / evidence_fusion=true 的技能
+    assert "built-in:行业研报" not in kinds
+    assert "built-in:tavily_search" not in kinds
+    # 未开启融合的技能、remote 工具、无关内置工具原样保留
+    assert kinds.count("built-in:invoke_skill") == 1
+    assert "built-in:custom_company_lookup" in kinds
     assert "built-in:variable_update" in kinds
     fused = next(
         e for e in ctx.state.tool_events if e.data["tool_calls"][0]["tool_id"] == "built-in:evidence_fusion"
     )
     block = fused.data["tool_calls"][0]["result"]["data"]["evidence_fusion"]
     assert block["status"] == "ok"
-    assert block["items"][0]["source"] == "tool:custom_company_lookup"
+    text = json.dumps(block, ensure_ascii=False)
+    assert "融合技能结果" in text
+    assert "完整保留技能结果" not in text
+    assert "自定义工具正文" not in text
+    assert "检索器结果" in text and "Tavily 结果" in text
 
 
 @pytest.mark.asyncio
@@ -710,3 +759,27 @@ async def test_llm_rerank_default_off_and_enabled_reorders__AC_EVID_23(monkeypat
     meta = json.loads(tracer.spans[0].attrs["langfuse.observation.metadata"])
     assert meta["llm_rerank_called"] is True
     assert meta["llm_rerank_ms"] == 7.5
+
+
+@pytest.mark.asyncio
+async def test_resolve_skill_plan_propagates_evidence_fusion_flag__AC_EVID_23(
+    monkeypatch: Any,
+) -> None:
+    from app.services import skill_runner
+    from app.services.builtin_tools import _resolve_skill_plan_result
+
+    async def fake_run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"status": "ok", "skill": "eastmoney_financial_search", "output": "ok"}
+
+    monkeypatch.setattr(skill_runner, "run_llm_skill", fake_run)
+    plan = {
+        "status": "requires_llm",
+        "mode": "llm",
+        "skill": "eastmoney_financial_search",
+        "instructions": "x",
+        "input": "q",
+        "timeout_seconds": 10,
+        "evidence_fusion": True,
+    }
+    res = await _resolve_skill_plan_result(plan, "eastmoney_financial_search", "q")
+    assert res["evidence_fusion"] is True
