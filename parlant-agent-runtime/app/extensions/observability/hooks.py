@@ -62,8 +62,8 @@ async def _process_span_input_hook(
 ) -> EngineHookResult:
     try:
         _process_span_input(context)
-    except Exception:  # noqa: BLE001 观测失败不阻断引擎
-        pass
+    except Exception:  # noqa: BLE001 - 观测失败不阻断引擎
+        return EngineHookResult.CALL_NEXT
     return EngineHookResult.CALL_NEXT
 
 
@@ -74,8 +74,8 @@ async def _process_span_output_hook(
 ) -> EngineHookResult:
     try:
         _process_span_output(context)
-    except Exception:  # noqa: BLE001 观测失败不阻断引擎
-        pass
+    except Exception:  # noqa: BLE001 - 观测失败不阻断引擎
+        return EngineHookResult.CALL_NEXT
     return EngineHookResult.CALL_NEXT
 
 
@@ -116,8 +116,8 @@ async def _journey_progress_log(
                     f"executed_tools={[t.to_string() for t in last.executed_tools]}"
                 )
 
-    except Exception:  # noqa: BLE001 观测失败不阻断引擎
-        pass
+    except Exception:  # noqa: BLE001 - 观测失败不阻断引擎
+        return EngineHookResult.CALL_NEXT
     return EngineHookResult.CALL_NEXT
 
 
@@ -139,7 +139,12 @@ async def configure_engine_hooks(hooks: EngineHooks) -> EngineHooks:
     from app.extensions.retrieval import (
         on_preparing as _retrieval_on_preparing,
     )
+    from app.extensions.variable_refresh import (
+        on_preparation_iteration_end as _variable_refresh_on_preparation_iteration_end,
+    )
 
+    # 工具执行后刷新变量快照：须在其它 iteration_end 观测 hook 之前（确保后续匹配/生成读到新值）
+    hooks.on_preparation_iteration_end.append(_variable_refresh_on_preparation_iteration_end)
     hooks.on_preparation_iteration_end.append(_journey_progress_log)
     hooks.on_preparing.append(_process_span_input_hook)
     hooks.on_messages_emitted.append(_process_span_output_hook)
