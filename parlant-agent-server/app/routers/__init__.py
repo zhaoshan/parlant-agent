@@ -21,6 +21,8 @@ from app.routers.internal import (
     internal_skills_router,
 )
 from app.routers.sessions import customers_router, handoff_router, sessions_router
+from app.routers.simulations import configs_router as sim_configs_router
+from app.routers.simulations import runs_router as sim_runs_router
 from app.routers.settings import router as settings_router
 from app.routers.skills import skills_router
 from app.routers.tools import tools_router
@@ -41,6 +43,8 @@ __all__ = [
     "me_router",
     "sessions_router",
     "settings_router",
+    "sim_configs_router",
+    "sim_runs_router",
     "skills_router",
     "tools_router",
     "traces_router",

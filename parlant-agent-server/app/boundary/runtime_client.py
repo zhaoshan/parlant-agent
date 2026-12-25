@@ -216,6 +216,62 @@ class RuntimeClient:
             resp.raise_for_status()
             return resp.json()
 
+    async def list_events(
+        self,
+        session_id: str,
+        *,
+        min_offset: int = 0,
+        wait_for_data: int = 0,
+        source: str | None = None,
+        kinds: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """拉取会话事件（非 SSE 长轮询）。
+
+        `wait_for_data=0` 立即返回已有事件；>0 时 runtime 无新事件会保持请求至超时并回
+        504（本方法将 504 归一为 []，由调用方决定是否继续轮询）。自动仿真取 Agent 回复用。
+        """
+        params: dict[str, Any] = {"min_offset": min_offset, "wait_for_data": wait_for_data}
+        if source:
+            params["source"] = source
+        if kinds:
+            params["kinds"] = kinds
+        timeout = max(self._timeout, float(wait_for_data) + 10.0) if wait_for_data > 0 else None
+        async with self._client(timeout=timeout) as client:
+            resp = await client.get(
+                f"{self._base}/sessions/{session_id}/events", params=params
+            )
+            if resp.status_code == 504:
+                return []
+            resp.raise_for_status()
+            data = resp.json()
+        if isinstance(data, list):
+            return [e for e in data if isinstance(e, dict)]
+        if isinstance(data, dict) and isinstance(data.get("events"), list):
+            return [e for e in data["events"] if isinstance(e, dict)]
+        return []
+
+    async def get_event(
+        self,
+        session_id: str,
+        event_id: str,
+        *,
+        wait_for_completion: bool = False,
+        wait_for_data: int = 60,
+    ) -> dict[str, Any]:
+        """读取单个事件；`wait_for_completion=True` 时等待流式消息 chunks 写完。"""
+        params: dict[str, Any] = {
+            "wait_for_completion": str(wait_for_completion).lower(),
+            "wait_for_data": wait_for_data,
+        }
+        timeout = max(self._timeout, float(wait_for_data) + 10.0)
+        async with self._client(timeout=timeout) as client:
+            resp = await client.get(
+                f"{self._base}/sessions/{session_id}/events/{event_id}", params=params
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        return data if isinstance(data, dict) else {}
+
     async def stream_events(
         self,
         session_id: str,
@@ -238,10 +294,12 @@ class RuntimeClient:
         # no_timeout=True：SSE 长轮询必须无读超时（runtime 在 wait_for_data 内无新事件
         # 会保持流几十秒；历史用 timeout=None 会被 _client 吞成默认 30s → ReadTimeout
         # → 中继断 → 前端 EventSource 反复重连，见 2026-10-21 排查）。
-        async with self._client(no_timeout=True) as client:
-            async with client.stream(
+        async with (
+            self._client(no_timeout=True) as client,
+            client.stream(
                 "GET", f"{self._base}/sessions/{session_id}/events", params=params
-            ) as resp:
-                resp.raise_for_status()
-                async for chunk in resp.aiter_bytes():
-                    yield chunk
+            ) as resp,
+        ):
+            resp.raise_for_status()
+            async for chunk in resp.aiter_bytes():
+                yield chunk

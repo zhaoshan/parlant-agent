@@ -53,6 +53,8 @@ from app.repository import (
     PlatformSettingRepository,
     SessionDiagnosisRepository,
     SessionMessageRepository,
+    SimConfigRepository,
+    SimRunRepository,
     SkillRepository,
     TraceArtifactRepository,
     UserSessionRepository,
@@ -73,12 +75,20 @@ from app.routers import (
     me_router,
     sessions_router,
     settings_router,
+    sim_configs_router,
+    sim_runs_router,
     skills_router,
     tools_router,
     traces_router,
 )
 from app.routers.widget import widget_admin_router, widget_public_router
-from app.services import AgentDefinitionService, DiagnosisService, SessionService, SkillService
+from app.services import (
+    AgentDefinitionService,
+    DiagnosisService,
+    SessionService,
+    SimulationService,
+    SkillService,
+)
 from app.services.platform_settings import PlatformSettingsService
 from app.services.trace_artifacts import TraceArtifactService
 
@@ -110,6 +120,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await trace_artifact_repo.ensure_schema()
     platform_setting_repo = PlatformSettingRepository(mysql)
     await platform_setting_repo.ensure_schema()
+    sim_config_repo = SimConfigRepository(mysql)
+    await sim_config_repo.ensure_schema()
+    sim_run_repo = SimRunRepository(mysql)
+    await sim_run_repo.ensure_schema()
 
     # 领域服务
     runtime_client = RuntimeClient(
@@ -196,6 +210,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.trace_artifact_service = trace_artifact_service
     app.state.platform_setting_repository = platform_setting_repo
     app.state.platform_settings_service = PlatformSettingsService(platform_setting_repo)
+    simulation_service = SimulationService(
+        sim_config_repo, sim_run_repo, session_service, runtime_client, settings
+    )
+    await simulation_service.recover_interrupted()
+    app.state.sim_config_repository = sim_config_repo
+    app.state.sim_run_repository = sim_run_repo
+    app.state.simulation_service = simulation_service
     yield
     await mongo.close()
     await mysql.close()
@@ -238,6 +259,8 @@ def create_app() -> FastAPI:
     app.include_router(tools_router)
     app.include_router(skills_router)
     app.include_router(diagnosis_router)
+    app.include_router(sim_configs_router)
+    app.include_router(sim_runs_router)
     app.include_router(internal_agents_router)
     app.include_router(internal_sessions_router)
     app.include_router(internal_skills_router)

@@ -91,6 +91,21 @@ class Settings(BaseSettings):
     diagnosis_max_turns: int = 50
     diagnosis_max_tokens: int = 8000
 
+    # 自动仿真（阶段6）：客户模拟器 LLM 独立配置；未配置时发起仿真返回 503
+    sim_llm_model: str = Field(
+        default="", validation_alias=AliasChoices("SIM_LLM_MODEL_NAME", "SIM_LLM_MODEL")
+    )
+    sim_llm_base_url: str = ""
+    sim_llm_api_key: str = ""
+    sim_llm_timeout_seconds: float = 60.0
+    sim_llm_max_tokens: int = 1200
+    # 单轮等待业务 Agent 回复的超时（秒）；脚本 turn_timeout_seconds=0 时用此默认
+    sim_turn_timeout_seconds: int = 120
+    # 单次仿真最大轮次上限（脚本 max_turns 超过时截断）
+    sim_max_turns_limit: int = 30
+    # 轮询 runtime 会话事件的单次长轮询时长（秒）
+    sim_event_poll_seconds: float = 2.0
+
 
 @lru_cache
 def get_settings() -> Settings:

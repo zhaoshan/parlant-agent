@@ -18,6 +18,7 @@ from app.repository.agent_definition_repository import (
 from app.repository.diagnosis_repository import SessionDiagnosisRepository
 from app.repository.journey_layout_repository import JourneyLayoutRepository
 from app.repository.session_message_repository import SessionMessageRepository
+from app.repository.simulation_repository import SimConfigRepository, SimRunRepository
 from app.repository.platform_setting_repository import PlatformSettingRepository
 from app.repository.skill_repository import SkillRepository
 from app.repository.trace_artifact_repository import TraceArtifactRepository
@@ -31,6 +32,8 @@ __all__ = [
     "JourneyLayoutRepository",
     "SessionDiagnosisRepository",
     "SessionMessageRepository",
+    "SimConfigRepository",
+    "SimRunRepository",
     "PlatformSettingRepository",
     "SkillRepository",
     "TraceArtifactRepository",
