@@ -1,16 +1,101 @@
 /** Agent 构建页共享 UI：字段/输入/chips/多选下拉/段标题。 */
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown } from '../../components/Icons'
+
+/** 标题右侧「?」提示：悬停/键盘聚焦显示说明浮层，避免长文案占用表单空间。
+ *  浮层通过 portal 挂到 body + fixed 定位，避免被编辑面板的 overflow 容器裁剪/遮挡。 */
+export function InfoTip({ text }: { text: string }) {
+  const tipId = useId()
+  const triggerRef = useRef<HTMLSpanElement>(null)
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number; placement: 'top' | 'bottom'; maxWidth: number } | null>(null)
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current
+    if (!el || typeof window === 'undefined') return
+    const rect = el.getBoundingClientRect()
+    const pad = 8
+    const maxWidth = Math.min(300, window.innerWidth - pad * 2)
+    const half = maxWidth / 2
+    const center = rect.left + rect.width / 2
+    const left = Math.min(Math.max(center, pad + half), window.innerWidth - pad - half)
+    const placeTop = rect.bottom + 120 > window.innerHeight && rect.top > 120
+    setPos({
+      left,
+      top: placeTop ? rect.top - 6 : rect.bottom + 6,
+      placement: placeTop ? 'top' : 'bottom',
+      maxWidth,
+    })
+  }, [])
+
+  const show = () => {
+    updatePosition()
+    setOpen(true)
+  }
+  const hide = () => setOpen(false)
+
+  useEffect(() => {
+    if (!open) return
+    const onViewportChange = () => updatePosition()
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
+    return () => {
+      window.removeEventListener('resize', onViewportChange)
+      window.removeEventListener('scroll', onViewportChange, true)
+    }
+  }, [open, updatePosition])
+
+  return (
+    <span
+      ref={triggerRef}
+      className="group relative inline-flex flex-none cursor-help items-center text-[var(--muted)] hover:text-[var(--primary)] focus:text-[var(--primary)] focus:outline-none"
+      tabIndex={0}
+      aria-label={text}
+      aria-describedby={open ? tipId : undefined}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+    >
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9.8 9.2a2.4 2.4 0 1 1 3.9 1.8c-.7.5-1.2.9-1.2 1.8" />
+        <circle cx="12" cy="17" r="0.6" fill="currentColor" />
+      </svg>
+      {open &&
+        pos &&
+        createPortal(
+          <span
+            id={tipId}
+            role="tooltip"
+            style={{
+              position: 'fixed',
+              top: pos.top,
+              left: pos.left,
+              maxWidth: pos.maxWidth,
+              zIndex: 1000,
+              transform: pos.placement === 'top' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+            }}
+            className="pointer-events-none w-max rounded-md bg-[#1E293B] px-2.5 py-1.5 text-[12px] font-normal leading-relaxed break-words whitespace-normal text-white opacity-100 shadow-lg"
+          >
+            {text}
+          </span>,
+          document.body,
+        )}
+    </span>
+  )
+}
 
 export function F({ label, hint, tip, children, full }: { label: string; hint?: string; tip?: string; children: ReactNode; full?: boolean }) {
   return (
     <div className={`flex flex-col gap-1.5 ${full ? 'col-span-full' : ''}`}>
-      <label className="text-[13px] font-medium text-[var(--ink-2)]">
-        {label}
-        {hint && <span className="ml-1.5 font-normal text-[var(--muted)]">{hint}</span>}
-      </label>
+      <div className="flex items-center gap-1.5">
+        <label className="text-[13px] font-medium text-[var(--ink-2)]">{label}</label>
+        {hint && <span className="min-w-0 truncate text-[12px] font-normal text-[var(--muted)]">{hint}</span>}
+        {tip && <InfoTip text={tip} />}
+      </div>
       {children}
-      {tip && <div className="text-[12px] leading-relaxed text-[var(--muted)]">{tip}</div>}
     </div>
   )
 }

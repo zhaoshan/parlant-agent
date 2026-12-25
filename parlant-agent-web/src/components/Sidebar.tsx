@@ -8,7 +8,7 @@ import { useTenant } from '../hooks/useTenant'
 import { AutoIcon, BuildIcon, ChatIcon, ChevronDown, DeployIcon, GearIcon, MarketIcon, PulseIcon } from './Icons'
 
 const NAV: { to: string; label: string; Icon: ComponentType<{ size?: number; className?: string }>; reserved?: boolean }[] = [
-  { to: '/build', label: 'Agent 构建', Icon: BuildIcon },
+  { to: '/build', label: 'Agent构建', Icon: BuildIcon },
   { to: '/skills', label: '技能市场', Icon: MarketIcon },
   { to: '/deploy', label: '渠道部署', Icon: DeployIcon },
   { to: '/simulate', label: '模拟对话', Icon: ChatIcon },

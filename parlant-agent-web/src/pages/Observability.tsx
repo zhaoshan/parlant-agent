@@ -12,6 +12,8 @@ import DiagnosisPanel from '../components/DiagnosisPanel'
 import ArtifactViewer from '../components/ArtifactViewer'
 import { useApp } from '../store/app'
 import { agentInitial } from '../utils/agent'
+import { useResizableWidth } from '../hooks/useResizableWidth'
+import RailResizeHandle from '../components/RailResizeHandle'
 
 const PAGE_SIZE = 30
 const SOURCE_LABEL: Record<string, string> = { online: '线上问答', simulate: '模拟对话', auto_sim: '自动仿真' }
@@ -54,6 +56,7 @@ export default function Observability() {
   const [activeRound, setActiveRound] = useState(0)
   const [collapsedRounds, setCollapsedRounds] = useState<Set<string>>(new Set())
   const threadRef = useRef<HTMLDivElement>(null)
+  const rail = useResizableWidth('observability', { defaultWidth: 300 })
 
   // 深链带 trace：切到链路历史 tab
   useEffect(() => {
@@ -294,9 +297,8 @@ export default function Observability() {
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {/* 会话边栏（加宽 340，可收起） */}
             <aside
-              className={`rail-secondary-bg flex min-h-0 w-[300px] flex-none flex-col overflow-hidden border-r border-[var(--line)] transition-[margin-left] duration-200 ${
-                collapsed ? '-ml-[300px]' : ''
-              }`}
+              style={{ width: rail.width, marginLeft: collapsed ? -rail.width : 0 }}
+              className="rail-secondary-bg flex min-h-0 flex-none flex-col overflow-hidden border-r border-[var(--line)] transition-[margin-left] duration-200"
             >
               {/* 边栏头 */}
               <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-2.5">
@@ -337,6 +339,7 @@ export default function Observability() {
                 {!rows.length && <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">暂无会话记录</div>}
               </div>
             </aside>
+            {!collapsed && <RailResizeHandle {...rail} />}
 
             {/* 展开按钮（收起时贴左缘） */}
             {collapsed && (

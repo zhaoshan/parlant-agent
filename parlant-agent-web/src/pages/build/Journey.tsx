@@ -4,7 +4,7 @@ import type { JourneyDef, JourneyStateDef, JourneyTransitionDef } from '../../ap
 import { journeyLayoutsApi, type AnchorSide, type EdgeAnchors, type NodePos } from '../../api/client'
 import { useBuild } from '../../store/build'
 import { ChevronDown } from '../../components/Icons'
-import { ChipsInput, F, MultiSelect, Select, Switch, TextInput } from './fields'
+import { ChipsInput, F, InfoTip, MultiSelect, Select, Switch, TextInput } from './fields'
 
 const NODE_COLOR: Record<string, { bg: string; text: string }> = {
   chat: { bg: '#EEF2FF', text: '#4F46E5' },
@@ -149,28 +149,34 @@ export default function Journey() {
           </span>
         </div>
         {infoOpen && (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 pb-4 pt-1 lg:grid-cols-3">
-            <F label="旅程标题" full>
-              <TextInput value={journey.title} onChange={(v) => updateJourney({ title: v })} />
-            </F>
-            <F label="入口节点">
-              <Select value={journey.entry_node ?? ''} onChange={(v) => updateJourney({ entry_node: v })} options={nextStateOptions} />
-            </F>
-            <F label="组合模式" tip={COMPOSITION_TIP}>
-              <Select value={journey.composition_mode ?? 'fluid'} onChange={(v) => updateJourney({ composition_mode: v })} options={COMPOSITION_OPTIONS} />
-            </F>
-            <F label="优先级 Priority">
-              <TextInput mono value={String(journey.priority ?? 0)} onChange={(v) => updateJourney({ priority: Number(v) || 0 })} />
-            </F>
-            <F label="触发器 Triggers" hint="识别到该意图时进入旅程" full>
-              <TextInput rows={2} value={(journey.triggers ?? []).join('\n')} onChange={(v) => updateJourney({ triggers: v.split('\n').filter(Boolean) })} />
-            </F>
-            <F label="描述 Description" full>
-              <TextInput rows={2} value={journey.description ?? ''} onChange={(v) => updateJourney({ description: v })} />
-            </F>
-            <F label="业务目标 Business Goal" hint="SOP 说明（schema 字段）" full>
-              <TextInput rows={2} value={journey.business_goal ?? ''} onChange={(v) => updateJourney({ business_goal: v })} />
-            </F>
+          <div className="mx-4 mb-4 rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4">
+            <div className="-mx-4 -mt-4 mb-4 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+              <span className="h-4 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+              <span className="text-[14px] font-semibold text-[var(--ink)]">基础信息</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-3">
+              <F label="旅程标题" full>
+                <TextInput value={journey.title} onChange={(v) => updateJourney({ title: v })} />
+              </F>
+              <F label="入口节点">
+                <Select value={journey.entry_node ?? ''} onChange={(v) => updateJourney({ entry_node: v })} options={nextStateOptions} />
+              </F>
+              <F label="组合模式" tip={COMPOSITION_TIP}>
+                <Select value={journey.composition_mode ?? 'fluid'} onChange={(v) => updateJourney({ composition_mode: v })} options={COMPOSITION_OPTIONS} />
+              </F>
+              <F label="优先级 Priority">
+                <TextInput mono value={String(journey.priority ?? 0)} onChange={(v) => updateJourney({ priority: Number(v) || 0 })} />
+              </F>
+              <F label="触发器 Triggers" tip="识别到该意图时进入旅程" full>
+                <TextInput rows={2} value={(journey.triggers ?? []).join('\n')} onChange={(v) => updateJourney({ triggers: v.split('\n').filter(Boolean) })} />
+              </F>
+              <F label="描述 Description" full>
+                <TextInput rows={2} value={journey.description ?? ''} onChange={(v) => updateJourney({ description: v })} />
+              </F>
+              <F label="业务目标 Business Goal" tip="SOP 说明（schema 字段）" full>
+                <TextInput rows={2} value={journey.business_goal ?? ''} onChange={(v) => updateJourney({ business_goal: v })} />
+              </F>
+            </div>
           </div>
         )}
       </div>
@@ -227,101 +233,113 @@ export default function Journey() {
                     <span className="mono text-[11px] text-[var(--muted)]">{curState.id}</span>
                     <button className="ml-auto cursor-pointer text-[13px] text-[var(--danger)]" onClick={() => { update((d) => { const j = d.journeys!.journeys.find((x) => x.id === journey.id); j!.states = j!.states!.filter((s) => s.id !== curState.id) }); setSelected(null) }}>删除节点</button>
                   </div>
-                  {/* 左右两栏 6:4：左=节点属性，右=转移配置 */}
+                  {/* 左右两栏 6:4：左=基础信息/绑定与上下文卡片，右=状态转移卡片 */}
                   <div className="grid grid-cols-[3fr_2fr] gap-5 max-lg:grid-cols-1">
-                    <div className="min-w-0">
-                  <F label="标题"><TextInput value={curState.title} onChange={(v) => updateState(curState.id, { title: v })} /></F>
-                  <div className="mt-3">
-                    <F label="节点类型">
-                      <Select value={curState.type} onChange={(v) => updateState(curState.id, { type: v as JourneyStateDef['type'] })} options={[{ value: 'chat', label: 'chat 对话' }, { value: 'tool', label: 'tool 工具' }, { value: 'fork', label: 'fork 分支' }]} />
-                    </F>
-                  </div>
-                  <div className="mt-3">
-                    <F label={curState.type === 'tool' ? '工具指令 Tool Instruction' : '会话状态 Chat State'} hint="进入该节点后 Agent 的行为/话术">
-                      <TextInput rows={4} value={(curState.type === 'tool' ? curState.tool_instruction : curState.chat_state) ?? ''} onChange={(v) => updateState(curState.id, curState.type === 'tool' ? { tool_instruction: v } : { chat_state: v })} />
-                    </F>
-                  </div>
-                  <div className="mt-3">
-                    <F label="描述 Description"><TextInput rows={2} value={curState.description ?? ''} onChange={(v) => updateState(curState.id, { description: v })} /></F>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-4">
-                    <F label="组合模式" tip={COMPOSITION_TIP}>
-                      <Select value={curState.composition_mode ?? 'fluid'} onChange={(v) => updateState(curState.id, { composition_mode: v })} options={COMPOSITION_OPTIONS} />
-                    </F>
-                    <F label="优先级 Priority"><TextInput mono value={String(curState.priority ?? 0)} onChange={(v) => updateState(curState.id, { priority: Number(v) || 0 })} /></F>
-                  </div>
-                  {curState.type === 'tool' && (
-                    <div className="mt-3">
-                      <F label="调用工具 Tool State" hint="tool 节点真正调用的工具（含内置 variable_update / journey_node_counter）">
-                        <MultiSelect options={toolOptions} value={curState.tool_state ?? []} onChange={(v) => updateState(curState.id, { tool_state: v })} />
-                      </F>
-                    </div>
-                  )}
-                  <div className="mt-3">
-                    <F label="绑定话术 Canned Responses" hint="节点话术（schema 字段，v3.3.1 转移级生效）">
-                      <MultiSelect options={cannedOptions} value={curState.canned_responses ?? []} onChange={(v) => updateState(curState.id, { canned_responses: v })} />
-                    </F>
-                  </div>
-                  <div className="mt-3">
-                    <F label="绑定检索器 Retrievers" hint="该旅程状态命中/激活时自动触发绑定的非 global 检索器（global=true 每轮自动，无需绑定）">
-                      <MultiSelect options={retrieverOptions} value={curState.retrievers ?? []} onChange={(v) => updateState(curState.id, { retrievers: v })} />
-                    </F>
-                  </div>
-                  <div className="mt-3">
-                    <F label="变量更新（进入/离开）" hint="schema 字段；v3.3.1 生效靠 tool_state 里的 variable_update 工具">
-                      <TextInput rows={2} mono value={(curState.variable_updates_on_enter ?? []).map((x) => JSON.stringify(x)).join('\n')} onChange={(v) => updateState(curState.id, { variable_updates_on_enter: v.split('\n').filter(Boolean).map((s) => { try { return JSON.parse(s) } catch { return s } }) })} />
-                    </F>
-                  </div>
-                    </div>
-                    <div className="min-w-0">
-                  <div>
-                    <div className="mb-2 border-b border-[var(--line)] pb-1.5 text-[12px] font-semibold text-[var(--ink-2)]">下一状态（转移）Transitions</div>
-                    <div className="flex flex-col gap-2">
-                      {(curState.transitions ?? []).map((t, i) => {
-                        const setTr = (patch: Record<string, unknown>) => {
-                          const tr = [...(curState.transitions ?? [])]
-                          tr[i] = { ...tr[i], ...patch }
-                          updateState(curState.id, { transitions: tr })
-                        }
-                        return (
-                          <div key={i} className="rounded-md border border-[var(--line)] bg-[#FBFBFC] p-2.5">
-                            <div className="flex items-center gap-2">
-                              <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">当条件</span>
-                              <input className="h-8 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] px-2 text-[12px] outline-none" placeholder="转移条件，如：用户选择一个合同后" value={t.condition ?? ''} onChange={(e) => setTr({ condition: e.target.value })} />
-                            </div>
-                            <div className="mt-1.5 flex items-center gap-2">
-                              <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">→ 到状态</span>
-                              <Select className="min-w-0" value={t.to ?? ''} onChange={(v) => setTr({ to: v })} options={nextStateOptions} />
-                              <button className="cursor-pointer text-[13px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={() => updateState(curState.id, { transitions: (curState.transitions ?? []).filter((_, j) => j !== i) })}>✕</button>
-                            </div>
-                            <div className="mt-2">
-                              <F label="绑定话术 Canned Responses" hint="转移命中时强制话术（SDK 支持，生效）">
-                                <MultiSelect options={cannedOptions} value={t.canned_responses ?? []} onChange={(v) => setTr({ canned_responses: v })} />
-                              </F>
-                            </div>
-                            <div className="mt-2 flex flex-wrap items-center gap-3">
-                              <label className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
-                                超时分支
-                                <Switch checked={t.timeout_branch ?? false} onChange={(v) => setTr({ timeout_branch: v })} />
-                              </label>
-                              <div className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
-                                响应模式
-                                <Select className="w-[110px] flex-none" value={t.response_mode ?? 'inherit'} onChange={(v) => setTr({ response_mode: v })} options={[{ value: 'inherit', label: 'inherit' }, { value: 'compose', label: 'compose' }, { value: 'strict', label: 'strict' }, { value: 'loose', label: 'loose' }]} />
-                              </div>
-                              <span className="text-[11px] text-[var(--muted)]">关键词（schema）</span>
-                            </div>
-                            <div className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
-                              响应模式 / 超时分支 / 关键词 为 schema 字段（v3.3.1 引擎未消费，仅随定义保存）
-                            </div>
-                            <div className="mt-1.5">
-                              <ChipsInput value={t.keywords ?? []} onChange={(v) => setTr({ keywords: v })} placeholder="关键词（schema，回车添加）" />
-                            </div>
+                    <div className="flex min-w-0 flex-col gap-4">
+                      <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4">
+                        <div className="-mx-4 -mt-4 mb-4 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+                          <span className="h-4 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                          <span className="text-[14px] font-semibold text-[var(--ink)]">基础信息</span>
+                        </div>
+                        <F label="标题"><TextInput value={curState.title} onChange={(v) => updateState(curState.id, { title: v })} /></F>
+                        <div className="mt-3">
+                          <F label="节点类型">
+                            <Select value={curState.type} onChange={(v) => updateState(curState.id, { type: v as JourneyStateDef['type'] })} options={[{ value: 'chat', label: 'chat 对话' }, { value: 'tool', label: 'tool 工具' }, { value: 'fork', label: 'fork 分支' }]} />
+                          </F>
+                        </div>
+                        <div className="mt-3">
+                          <F label={curState.type === 'tool' ? '工具指令 Tool Instruction' : '会话状态 Chat State'} tip="进入该节点后 Agent 的行为/话术">
+                            <TextInput rows={4} value={(curState.type === 'tool' ? curState.tool_instruction : curState.chat_state) ?? ''} onChange={(v) => updateState(curState.id, curState.type === 'tool' ? { tool_instruction: v } : { chat_state: v })} />
+                          </F>
+                        </div>
+                        <div className="mt-3">
+                          <F label="描述 Description"><TextInput rows={2} value={curState.description ?? ''} onChange={(v) => updateState(curState.id, { description: v })} /></F>
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 gap-4">
+                          <F label="组合模式" tip={COMPOSITION_TIP}>
+                            <Select value={curState.composition_mode ?? 'fluid'} onChange={(v) => updateState(curState.id, { composition_mode: v })} options={COMPOSITION_OPTIONS} />
+                          </F>
+                          <F label="优先级 Priority"><TextInput mono value={String(curState.priority ?? 0)} onChange={(v) => updateState(curState.id, { priority: Number(v) || 0 })} /></F>
+                        </div>
+                      </section>
+
+                      <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4">
+                        <div className="-mx-4 -mt-4 mb-4 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+                          <span className="h-4 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                          <span className="text-[14px] font-semibold text-[var(--ink)]">绑定与上下文</span>
+                        </div>
+                        {curState.type === 'tool' && (
+                          <div className="mb-3">
+                            <F label="调用工具 Tool State" tip="tool 节点真正调用的工具（含内置 variable_update / journey_node_counter）">
+                              <MultiSelect options={toolOptions} value={curState.tool_state ?? []} onChange={(v) => updateState(curState.id, { tool_state: v })} />
+                            </F>
                           </div>
-                        )
-                      })}
-                      <button className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-dashed border-[var(--line-strong)] text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => updateState(curState.id, { transitions: [...(curState.transitions ?? []), { transition_id: uniqueGid('tr', takenTrIds), condition: '', to: '' }] })}>＋ 添加下一状态</button>
+                        )}
+                        <div className="mt-3 first:mt-0">
+                          <F label="绑定话术 Canned Responses" tip="节点话术（schema 字段，v3.3.1 转移级生效）">
+                            <MultiSelect options={cannedOptions} value={curState.canned_responses ?? []} onChange={(v) => updateState(curState.id, { canned_responses: v })} />
+                          </F>
+                        </div>
+                        <div className="mt-3">
+                          <F label="绑定检索器 Retrievers" tip="该旅程状态命中/激活时自动触发绑定的非 global 检索器（global=true 每轮自动，无需绑定）">
+                            <MultiSelect options={retrieverOptions} value={curState.retrievers ?? []} onChange={(v) => updateState(curState.id, { retrievers: v })} />
+                          </F>
+                        </div>
+                      </section>
                     </div>
-                  </div>
+
+                    <div className="min-w-0">
+                      <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-4">
+                        <div className="-mx-4 -mt-4 mb-4 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3">
+                          <span className="h-4 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                          <span className="text-[14px] font-semibold text-[var(--ink)]">下一状态（转移）Transitions</span>
+                        </div>
+                        <div className="flex flex-col gap-2.5">
+                          {(curState.transitions ?? []).map((t, i) => {
+                            const setTr = (patch: Record<string, unknown>) => {
+                              const tr = [...(curState.transitions ?? [])]
+                              tr[i] = { ...tr[i], ...patch }
+                              updateState(curState.id, { transitions: tr })
+                            }
+                            return (
+                              <div key={i} className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">当条件</span>
+                                  <input className="h-8 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] px-2 text-[12px] outline-none" placeholder="转移条件，如：用户选择一个合同后" value={t.condition ?? ''} onChange={(e) => setTr({ condition: e.target.value })} />
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <span className="w-[64px] flex-none whitespace-nowrap text-[12px] text-[var(--ink-2)]">→ 到状态</span>
+                                  <Select className="min-w-0" value={t.to ?? ''} onChange={(v) => setTr({ to: v })} options={nextStateOptions} />
+                                  <button className="cursor-pointer text-[13px] text-[var(--muted)] hover:text-[var(--danger)]" onClick={() => updateState(curState.id, { transitions: (curState.transitions ?? []).filter((_, j) => j !== i) })}>✕</button>
+                                </div>
+                                <div className="mt-2">
+                                  <F label="绑定话术 Canned Responses" tip="转移命中时强制话术（SDK 支持，生效）">
+                                    <MultiSelect options={cannedOptions} value={t.canned_responses ?? []} onChange={(v) => setTr({ canned_responses: v })} />
+                                  </F>
+                                </div>
+                                <div className="mt-2 flex flex-wrap items-center gap-3">
+                                  <label className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
+                                    超时分支
+                                    <Switch checked={t.timeout_branch ?? false} onChange={(v) => setTr({ timeout_branch: v })} />
+                                  </label>
+                                  <div className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--ink-2)]">
+                                    <span className="inline-flex items-center gap-1">
+                                      响应模式
+                                      <InfoTip text="响应模式 / 超时分支 / 关键词 为 schema 字段（v3.3.1 引擎未消费，仅随定义保存）" />
+                                    </span>
+                                    <Select className="w-[110px] flex-none" value={t.response_mode ?? 'inherit'} onChange={(v) => setTr({ response_mode: v })} options={[{ value: 'inherit', label: 'inherit' }, { value: 'compose', label: 'compose' }, { value: 'strict', label: 'strict' }, { value: 'loose', label: 'loose' }]} />
+                                  </div>
+                                  <span className="text-[11px] text-[var(--muted)]">关键词（schema）</span>
+                                </div>
+                                <div className="mt-1.5">
+                                  <ChipsInput value={t.keywords ?? []} onChange={(v) => setTr({ keywords: v })} placeholder="关键词（schema，回车添加）" />
+                                </div>
+                              </div>
+                            )
+                          })}
+                          <button className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-dashed border-[var(--line-strong)] bg-[var(--surface)] text-[12px] text-[var(--ink-2)] hover:bg-[#F1F5F9]" onClick={() => updateState(curState.id, { transitions: [...(curState.transitions ?? []), { transition_id: uniqueGid('tr', takenTrIds), condition: '', to: '' }] })}>＋ 添加下一状态</button>
+                        </div>
+                      </section>
                     </div>
                   </div>
                 </div>
@@ -461,7 +479,10 @@ function GraphView(props: { journey: JourneyDef; agentId: string | null; selecte
   // 旅程变化时重置布局：自动布局 + 已持久化的拖拽落点覆盖（未拖过的节点走自动位置）
   const layoutKey = JSON.stringify([...layout].sort())
   useEffect(() => {
-    setPositions(new Map([...layout].map(([id, p]) => [id, nodePos[id] ?? p])))
+    const t = setTimeout(() => {
+      setPositions(new Map([...layout].map(([id, p]) => [id, nodePos[id] ?? p])))
+    }, 0)
+    return () => clearTimeout(t)
   }, [layoutKey, nodePos]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 边：逐条转移（锚点按 transition 定位）；同 from→to 的平行边按组内序号错开
@@ -489,19 +510,23 @@ function GraphView(props: { journey: JourneyDef; agentId: string | null; selecte
   useEffect(() => {
     if (!agentId) return
     let alive = true
-    setSelectedEdge(null)
-    setAnchors({})
-    setNodePos({})
-    journeyLayoutsApi
-      .get(agentId, journey.id)
-      .then((doc) => {
-        if (!alive) return
-        setAnchors(doc.edges ?? {})
-        setNodePos(doc.nodes ?? {})
-      })
-      .catch(() => { /* 布局拉取失败静默：全部回落自动布局/自动锚点 */ })
+    const t = setTimeout(() => {
+      if (!alive) return
+      setSelectedEdge(null)
+      setAnchors({})
+      setNodePos({})
+      journeyLayoutsApi
+        .get(agentId, journey.id)
+        .then((doc) => {
+          if (!alive) return
+          setAnchors(doc.edges ?? {})
+          setNodePos(doc.nodes ?? {})
+        })
+        .catch(() => { /* 布局拉取失败静默：全部回落自动布局/自动锚点 */ })
+    }, 0)
     return () => {
       alive = false
+      clearTimeout(t)
     }
   }, [agentId, journey.id])
 

@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { agentsApi } from '../api/client'
 import { useApp } from '../store/app'
+import { useResizableWidth } from '../hooks/useResizableWidth'
+import RailResizeHandle from '../components/RailResizeHandle'
 import { useBuild, type BuildModule } from '../store/build'
 import Basics from './build/Basics'
 import Boundaries from './build/Boundaries'
@@ -43,6 +45,7 @@ export default function Build() {
   const navigate = useNavigate()
   const { currentAgent, agentsLoaded } = useApp()
   const { definition, original, module, setModule, load, markSaved, setSelected } = useBuild()
+  const rail = useResizableWidth('build', { defaultWidth: 300 })
   const [publishOpen, setPublishOpen] = useState(false)
   const [newVersion, setNewVersion] = useState('')  // 留空=server 自动生成（从已发布 patch+1）
   const [busy, setBusy] = useState(false)
@@ -208,7 +211,7 @@ export default function Build() {
 
       {/* body: comp-nav | module */}
       <div className="flex min-h-0 flex-1">
-        <nav className="rail-secondary-bg w-[300px] flex-none overflow-y-auto border-r border-[var(--line)] p-2">
+        <nav style={{ width: rail.width }} className="rail-secondary-bg flex-none overflow-y-auto border-r border-[var(--line)] p-2">
           {['Agent 定义', '上下文工程组件'].map((group) => (
             <div key={group}>
               <div className="px-2.5 pb-1 pt-2.5 text-[11px] text-[var(--muted)]">{group}</div>
@@ -229,6 +232,7 @@ export default function Build() {
             </div>
           ))}
         </nav>
+        <RailResizeHandle {...rail} />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]">
           {/* 组件作用提示 */}

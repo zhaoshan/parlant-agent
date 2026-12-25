@@ -35,23 +35,23 @@ export default function Boundaries() {
     <div className="max-w-[680px] flex-1 overflow-y-auto p-5">
       <Section title="边界 · 允许 / 禁止">
         <div className="grid grid-cols-2 gap-5">
-          <F label="允许 Allowed" hint="Agent 可以执行的职责范围">
+          <F label="允许 Allowed" tip="Agent 可以执行的职责范围">
             <StringList value={b.allowed ?? []} onChange={(v) => setBoundary({ allowed: v })} placeholder="如：提前结清办理、余额查询" addLabel="添加允许项" />
           </F>
-          <F label="禁止 Prohibited" hint="明确不执行的行为">
+          <F label="禁止 Prohibited" tip="明确不执行的行为">
             <StringList value={b.prohibited ?? []} onChange={(v) => setBoundary({ prohibited: v })} placeholder="如：办理其他贷款业务、承诺利率" addLabel="添加禁止项" />
           </F>
         </div>
       </Section>
 
       <Section title="紧急兜底">
-        <F label="紧急动作 Emergency Action" hint="遇到无法处理/边界情况时的兜底行为">
+        <F label="紧急动作 Emergency Action" tip="遇到无法处理/边界情况时的兜底行为">
           <TextInput rows={2} value={b.emergency_action ?? ''} onChange={(v) => setBoundary({ emergency_action: v })} />
         </F>
       </Section>
 
       <Section title="开场白 Utterances">
-        <F label="开场白 Greeting" hint="新会话首次回复模板（可多条）">
+        <F label="开场白 Greeting" tip="新会话首次回复模板（可多条）">
           <StringList value={u.greeting ?? []} onChange={(v) => setUtterance({ greeting: v })} placeholder="如：您好，我是提前结清助手，很高兴为您服务" addLabel="添加开场白" />
         </F>
         <div className="mt-5 grid grid-cols-2 gap-4">

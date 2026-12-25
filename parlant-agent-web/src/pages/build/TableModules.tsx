@@ -152,8 +152,10 @@ export function Variables() {
             <F label="默认值" hint="按类型渲染">
               {v.type === 'boolean' ? (
                 <Switch checked={Boolean(v.default_value)} onChange={(b) => set({ default_value: b })} />
+              ) : v.type === 'string' ? (
+                <TextInput rows={4} mono value={String(v.default_value ?? '')} onChange={(x) => set({ default_value: x })} />
               ) : (
-                <TextInput mono value={String(v.default_value ?? '')} onChange={(x) => set({ default_value: v.type === 'number' ? Number(x) : x })} />
+                <TextInput mono value={String(v.default_value ?? '')} onChange={(x) => set({ default_value: Number(x) })} />
               )}
             </F>
             <F label="允许值 Allowed Values" hint="枚举约束（逗号分隔）">
@@ -364,63 +366,103 @@ export function Tools() {
           setSelected(freshId)
         }
         return (
-          <div className="flex flex-col gap-4">
-            <F label="来源">
-              <Select
-                value={t.source ?? 'remote'}
-                onChange={switchSource}
-                options={[{ value: 'remote', label: 'remote 远程服务' }, { value: 'builtin', label: 'builtin 内置' }]}
-              />
-            </F>
-            {isBuiltin ? (
-              <F label="名称（内置工具）" hint="从列表选择，自动带出该工具的全部定义">
-                <Select value={t.name} onChange={pickBuiltin} options={builtinOptions} />
-              </F>
-            ) : (
-              <F label="名称">
-                <TextInput mono value={t.name} onChange={(x) => set({ name: x })} />
-              </F>
-            )}
-            {isBuiltin && configFields.length > 0 && (
-              <div className="flex flex-col gap-3 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
-                <div className="text-[12px] font-medium text-[var(--ink-2)]">工具配置</div>
-                {configFields.map((cf) => (
-                  <F key={cf.name} label={cf.label || cf.name} hint={cf.required ? '必填' : undefined} tip={cf.desc}>
-                    <TextInput
-                      mono
-                      value={configValues[cf.name] ?? ''}
-                      placeholder={cf.placeholder}
-                      onChange={(x) => set({ config: { ...configValues, [cf.name]: x } })}
-                    />
-                  </F>
-                ))}
+          <div className="flex flex-col gap-3.5">
+            <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5">
+              <div className="-mx-3.5 -mt-3.5 mb-3 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+                <span className="h-3.5 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                <span className="text-[13px] font-semibold text-[var(--ink)]">基础信息</span>
               </div>
-            )}
-            {t.source === 'remote' && (
-              <>
-                <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--primary)]">
-                  remote 工具 = 通用 HTTP 调用：声明 <span className="mono">method / url / headers</span>，发起请求并自动注入当前会话的 customer_id。<span className="mono">{'{customer_id}'}</span> 占位可做路径参数。
+              <F label="来源" tip="remote 工具 = 通用 HTTP 调用：声明 method / url / headers，发起请求并自动注入当前会话的 customer_id。{customer_id} 占位可做路径参数。">
+                <Select
+                  value={t.source ?? 'remote'}
+                  onChange={switchSource}
+                  options={[{ value: 'remote', label: 'remote 远程服务' }, { value: 'builtin', label: 'builtin 内置' }]}
+                />
+              </F>
+              {isBuiltin ? (
+                <div className="mt-3">
+                  <F label="名称（内置工具）" tip="从列表选择，自动带出该工具的全部定义">
+                    <Select value={t.name} onChange={pickBuiltin} options={builtinOptions} />
+                  </F>
                 </div>
-                <F label="请求方法 Method"><Select value={t.method ?? 'GET'} onChange={(x) => set({ method: x })} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }, { value: 'PUT', label: 'PUT' }, { value: 'DELETE', label: 'DELETE' }]} /></F>
-                <F label="URL" hint={'支持 {param} 路径占位，如 http://127.0.0.1:8300/customer/{customer_id}'}>
+              ) : (
+                <div className="mt-3 grid grid-cols-[minmax(0,1fr)_112px] gap-2.5">
+                  <F label="名称">
+                    <TextInput mono value={t.name} onChange={(x) => set({ name: x })} />
+                  </F>
+                  <F label="请求方法">
+                    <Select value={t.method ?? 'GET'} onChange={(x) => set({ method: x })} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }, { value: 'PUT', label: 'PUT' }, { value: 'DELETE', label: 'DELETE' }]} />
+                  </F>
+                </div>
+              )}
+              {isBuiltin && configFields.length > 0 && (
+                <div className="mt-3 flex flex-col gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div className="text-[12px] font-medium text-[var(--ink-2)]">工具配置</div>
+                  {configFields.map((cf) => (
+                    <F key={cf.name} label={cf.label || cf.name} hint={cf.required ? '必填' : undefined} tip={cf.desc}>
+                      <TextInput
+                        mono
+                        value={configValues[cf.name] ?? ''}
+                        placeholder={cf.placeholder}
+                        onChange={(x) => set({ config: { ...configValues, [cf.name]: x } })}
+                      />
+                    </F>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {!isBuiltin && (
+              <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5">
+                <div className="-mx-3.5 -mt-3.5 mb-3 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+                  <span className="h-3.5 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                  <span className="text-[13px] font-semibold text-[var(--ink)]">请求配置</span>
+                </div>
+                <F label="URL" tip={'支持 {param} 路径占位，如 http://127.0.0.1:8300/customer/{customer_id}'}>
                   <TextInput mono value={t.url ?? ''} onChange={(x) => set({ url: x })} placeholder="http://127.0.0.1:8300/…" />
                 </F>
-                <F label="Headers（JSON）" hint={'固定请求头，如 {"Content-Type": "application/json"}'}>
-                  <TextInput rows={2} mono value={JSON.stringify(t.headers ?? {}, null, 2)} onChange={(x) => { try { set({ headers: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
-                </F>
-                <F label="结果回写变量（JSON）" hint={'仅成功响应时执行：{变量名: 结果取值路径}。路径基于 {"status","data"} 点号寻址，如 {"order_status": "data.orderStatus"}；写入 key=customer_id，失败/超时不写。配了即可摘掉变量上的工具绑定。'}>
-                  <TextInput rows={3} mono value={JSON.stringify(t.variable_mappings ?? {}, null, 2)} onChange={(x) => { try { set({ variable_mappings: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} placeholder='{"order_status": "data.orderStatus"}' />
-                </F>
-              </>
+                <div className="mt-3">
+                  <F label="Headers（JSON）" tip={'固定请求头，如 {"Content-Type": "application/json"}'}>
+                    <TextInput rows={2} mono value={JSON.stringify(t.headers ?? {}, null, 2)} onChange={(x) => { try { set({ headers: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
+                  </F>
+                </div>
+                <div className="mt-3">
+                  <F label="结果回写变量（JSON）" tip={'仅成功响应时执行：{变量名: 结果取值路径}。路径基于 {"status","data"} 点号寻址，如 {"order_status": "data.orderStatus"}；写入 key=customer_id，失败/超时不写。配了即可摘掉变量上的工具绑定。'}>
+                    <TextInput rows={3} mono value={JSON.stringify(t.variable_mappings ?? {}, null, 2)} onChange={(x) => { try { set({ variable_mappings: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} placeholder='{"order_status": "data.orderStatus"}' />
+                  </F>
+                </div>
+              </section>
             )}
-            <F label="描述" hint={isBuiltin ? '来自 runtime 工具定义（只读）' : undefined}><TextInput rows={2} value={t.description ?? ''} readOnly={isBuiltin} onChange={(x) => set({ description: x })} /></F>
-            <F label="入参 Schema（JSON）" hint={isBuiltin ? '来自 runtime 工具定义（只读）' : '参数约束'}>
-              <TextInput rows={6} mono readOnly={isBuiltin} value={JSON.stringify(t.input_schema ?? {}, null, 2)} onChange={(x) => { try { set({ input_schema: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
-            </F>
-            <F label="超时（秒）"><TextInput mono readOnly={isBuiltin} value={String(t.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} /></F>
-            <F label="重要结果 Consequential" hint="命中后重新评估指南">
-              <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={isBuiltin ? undefined : (x) => set({ consequential: x })} /><span className="text-[13px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
-            </F>
+
+            <section className="rounded-xl border border-[var(--line)] bg-[var(--bg)] p-3.5">
+              <div className="-mx-3.5 -mt-3.5 mb-3 flex items-center gap-2 rounded-t-xl border-b border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+                <span className="h-3.5 w-1 flex-none rounded-full bg-[var(--primary)]" aria-hidden="true" />
+                <span className="text-[13px] font-semibold text-[var(--ink)]">参数与行为</span>
+              </div>
+              <F label="描述" tip={isBuiltin ? '来自 runtime 工具定义（只读）' : '给 LLM 看的工具用途说明，影响工具选择与参数推断'}>
+                <TextInput rows={2} value={t.description ?? ''} readOnly={isBuiltin} onChange={(x) => set({ description: x })} />
+              </F>
+              <div className="mt-3">
+                <F
+                  label="入参 Schema（JSON）"
+                  tip={
+                    isBuiltin
+                      ? '来自 runtime 工具定义（只读）'
+                      : '按 JSON Schema 描述入参：{"type":"object","properties":{"symbol":{"type":"string","description":"股票代码"}},"required":["symbol"]}。properties 中的参数交给 LLM 推断传参，required 为必填参数名数组；remote 工具会把 URL 中 {参数名} 占位替换掉，GET/DELETE 剩余参数作 query，POST/PUT/PATCH 剩余参数作 JSON body（可用 request_body 字符串整体覆盖）；未显式传 customer_id 时自动注入当前客户。'
+                  }
+                >
+                  <TextInput rows={6} mono readOnly={isBuiltin} value={JSON.stringify(t.input_schema ?? {}, null, 2)} onChange={(x) => { try { set({ input_schema: JSON.parse(x) }) } catch { /* 非法 JSON 不落 */ } }} />
+                </F>
+              </div>
+              <div className="mt-3">
+                <F label="超时（秒）"><TextInput mono readOnly={isBuiltin} value={String(t.timeout_seconds ?? '')} onChange={(x) => set({ timeout_seconds: Number(x) || 0 })} /></F>
+              </div>
+              <div className="mt-3">
+                <F label="重要结果 Consequential" tip="命中后重新评估指南">
+                  <div className="flex items-center gap-2"><Switch checked={t.consequential ?? false} onChange={isBuiltin ? undefined : (x) => set({ consequential: x })} /><span className="text-[13px] text-[var(--ink-2)]">{t.consequential ? '是' : '否'}</span></div>
+                </F>
+              </div>
+            </section>
           </div>
         )
       }}
@@ -457,22 +499,18 @@ export function Retrievers() {
         return (
           <div className="flex flex-col gap-4">
             <F label="名称"><TextInput value={r.title} onChange={(x) => set({ title: x })} /></F>
-            <F label="类型" hint="RAGFlow HTTP 检索"><TextInput mono value={r.type ?? ''} onChange={(x) => set({ type: x })} /></F>
+            <F label="类型" tip="ragflow_http = RAGFlow 知识库检索（POST {endpoint}/retrieval，question=客户本轮消息）：检索结果以 tool event 注入回复生成的 STAGED EVENTS。需配置 Endpoint + API Key + 数据集 ID。"><TextInput mono value={r.type ?? ''} onChange={(x) => set({ type: x })} /></F>
             <F label="描述"><TextInput rows={2} value={r.description ?? ''} onChange={(x) => set({ description: x })} /></F>
-            <div className="rounded-lg border border-[var(--primary-line)] bg-[var(--primary-weak)] p-2.5 text-[12px] leading-relaxed text-[var(--primary)]">
-              ragflow_http = RAGFlow 知识库检索（POST <span className="mono">{'{endpoint}'}/retrieval</span>，question=客户本轮消息）：
-              检索结果以 tool event 注入回复生成的 STAGED EVENTS。需配置 Endpoint + API Key + 数据集 ID。
-            </div>
-            <F label="RAGFlow Endpoint" hint="API 基址，如 http://localhost/api/v1">
+            <F label="RAGFlow Endpoint" tip="API 基址，如 http://localhost/api/v1">
               <TextInput mono value={r.endpoint ?? ''} onChange={(x) => set({ endpoint: x })} placeholder="http://localhost/api/v1" />
             </F>
-            <F label="API Key" hint="ragflow-xxx；留空回退 runtime 环境变量 RAGFLOW_API_KEY">
+            <F label="API Key" tip="ragflow-xxx；留空回退 runtime 环境变量 RAGFLOW_API_KEY">
               <TextInput mono value={r.api_key ?? ''} onChange={(x) => set({ api_key: x })} placeholder="ragflow-..." />
             </F>
-            <F label="数据集 IDs（datasets）" hint="RAGFlow 知识库 ID，可填多个；必填">
+            <F label="数据集 IDs（datasets）" tip="RAGFlow 知识库 ID，可填多个；必填">
               <ChipsInput value={r.dataset_ids ?? []} onChange={(x) => set({ dataset_ids: x })} placeholder="输入知识库 ID 回车/逗号分隔" />
             </F>
-            <F label="限定文档 IDs（可选）" hint="document_ids：只在这些文档内检索">
+            <F label="限定文档 IDs（可选）" tip="document_ids：只在这些文档内检索">
               <ChipsInput value={r.document_ids ?? []} onChange={(x) => set({ document_ids: x })} placeholder="留空 = 整个数据集" />
             </F>
             {!configured && (
@@ -487,7 +525,7 @@ export function Retrievers() {
                 <TextInput mono value={String(r.min_query_length ?? '')} onChange={(x) => set({ min_query_length: Number(x) || 0 })} placeholder="min_query_length（最小提问长度）" />
               </div>
             </F>
-            <F label="全局检索 Global" hint="开启 = Agent 级（每轮客户消息自动检索，与准备迭代并行）；关闭 = 仅按引用挂载（后续支持）">
+            <F label="全局检索 Global" tip="开启 = Agent 级（每轮客户消息自动检索，与准备迭代并行）；关闭 = 仅按引用挂载（后续支持）">
               <div className="flex items-center gap-2">
                 <Switch checked={r.global !== false} onChange={(x) => set({ global: x })} />
                 <span className="text-[13px] text-[var(--ink-2)]">{r.global !== false ? '全局（每轮自动）' : '仅按引用'}</span>

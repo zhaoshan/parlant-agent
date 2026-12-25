@@ -28,3 +28,22 @@
 |---|---|
 | AC-UI-01 | `parlant-agent-web/src/pages/Observability.test.tsx` |
 | AC-UI-02 | `parlant-agent-web/src/pages/AutoSim.test.tsx::edits a script from the flat detail view__AC_SIM_09__AC_UI_02` |
+
+- **AC-UI-03** WHEN 用户查看左侧一级菜单，THE SYSTEM SHALL 显示「Agent构建」（无空格），菜单项保持单行不换行。
+
+| AC | 测试 |
+|---|---|
+| AC-UI-03 | `parlant-agent-web/src/components/Sidebar.test.tsx` |
+
+- **AC-UI-04** WHEN 用户拖动（或键盘调整）Agent 构建 / 模拟对话 / 自动仿真 / 追踪与观测页面的二级栏分隔线，THE SYSTEM SHALL 实时调整二级栏宽度并限制在 220~480px，持久化到 localStorage；双击恢复默认 300px。
+
+| AC | 测试 |
+|---|---|
+| AC-UI-04 | `parlant-agent-web/src/components/RailResizeHandle.test.tsx` |
+
+- **AC-UI-05** WHEN 用户在 Agent 构建的旅程节点编辑/基础信息编辑中查看长说明字段，THE SYSTEM SHALL 在字段标题右侧展示「?」提示入口，
+  悬停/聚焦显示说明浮层而不是占用表单正文；节点基础信息、绑定与上下文、状态转移使用带浅灰背景的卡片分区。
+
+| AC | 测试 |
+|---|---|
+| AC-UI-05 | `parlant-agent-web/src/pages/build/fields.test.tsx` |

@@ -9,6 +9,8 @@ import type { SimConfig, SimConfigInput, SimRun } from '../api/types'
 import { useApp } from '../store/app'
 import { TraceIcon } from '../components/Icons'
 import { agentInitial } from '../utils/agent'
+import { useResizableWidth } from '../hooks/useResizableWidth'
+import RailResizeHandle from '../components/RailResizeHandle'
 
 interface FormState {
   name: string
@@ -81,6 +83,7 @@ function errText(e: unknown, fallback: string): string {
 
 export default function AutoSim() {
   const { currentAgent } = useApp()
+  const rail = useResizableWidth('auto-sim', { defaultWidth: 300 })
   const agentName = currentAgent?.name || currentAgent?.agent_id || 'Agent'
 
   const [configs, setConfigs] = useState<SimConfig[]>([])
@@ -373,7 +376,7 @@ export default function AutoSim() {
 
       <div className="flex min-h-0 flex-1 bg-[var(--bg)]">
         {/* 左侧：脚本 + 执行记录 */}
-        <aside className="rail-secondary-bg flex w-[300px] flex-none flex-col border-r border-[var(--line)]">
+        <aside style={{ width: rail.width }} className="rail-secondary-bg flex flex-none flex-col border-r border-[var(--line)]">
           <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-3">
             <span className="text-[13px] font-semibold">仿真脚本</span>
             <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">
@@ -464,6 +467,7 @@ export default function AutoSim() {
             ))}
           </div>
         </aside>
+        <RailResizeHandle {...rail} />
 
         {/* 右侧：编辑 / 运行详情 / 脚本详情 */}
         <section className="min-w-0 flex-1 overflow-y-auto bg-[var(--surface)] px-8 py-8">

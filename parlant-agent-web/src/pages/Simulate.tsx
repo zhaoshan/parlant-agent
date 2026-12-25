@@ -7,6 +7,8 @@ import { useApp } from '../store/app'
 import { SendIcon, TraceIcon } from '../components/Icons'
 import { Switch } from './build/fields'
 import { agentInitial } from '../utils/agent'
+import { useResizableWidth } from '../hooks/useResizableWidth'
+import RailResizeHandle from '../components/RailResizeHandle'
 
 function uuid() {
   return crypto.randomUUID()
@@ -48,6 +50,7 @@ export default function Simulate() {
   const threadRef = useRef<HTMLDivElement>(null)
   // 首次进入（每个 Agent 首次拉到会话列表）：自动选中并展示第一条会话详情
   const autoOpenedRef = useRef<string | null>(null)
+  const rail = useResizableWidth('simulate', { defaultWidth: 300 })
 
   const loadSessions = useCallback(() => {
     if (!currentAgent) {
@@ -303,9 +306,8 @@ export default function Simulate() {
       <div className="flex min-h-0 flex-1">
         {/* 会话边栏（可收起） */}
         <aside
-          className={`rail-secondary-bg flex w-[300px] flex-none flex-col border-r border-[var(--line)] transition-[margin-left] duration-200 ${
-            sessCollapsed ? '-ml-[300px]' : ''
-          }`}
+          style={{ width: rail.width, marginLeft: sessCollapsed ? -rail.width : 0 }}
+          className="rail-secondary-bg flex flex-none flex-col border-r border-[var(--line)] transition-[margin-left] duration-200"
         >
           <div className="flex items-center gap-2 border-b border-[var(--line)] px-3.5 py-3">
             <span className="flex-1 text-[14px] font-semibold">会话列表</span>
@@ -373,6 +375,7 @@ export default function Simulate() {
             )}
           </div>
         </aside>
+        {!sessCollapsed && <RailResizeHandle {...rail} />}
 
         {/* 对话主区 */}
         <section className="flex min-w-0 flex-1 flex-col bg-[var(--surface)]">
