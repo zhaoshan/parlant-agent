@@ -16,8 +16,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import threading
 from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,6 +36,12 @@ class JourneyEval:
 # instance_id → {journey_id: JourneyEval}（进程内瞬态：重启后随重新加载重建）
 _ENTRIES: dict[str, dict[str, JourneyEval]] = {}
 _LOCK = threading.Lock()
+
+# 共享状态（Redis；仅保存状态摘要，不保存业务数据）
+_SHARED_REDIS: Any = None
+_SHARED_TTL = 86400
+_KEY_PREFIX = "parlant:eval:status:"
+_PERSIST_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def mark(instance_id: str, journey_id: str, status: str, issues: list[str] | None = None, detail: str = "") -> None:
@@ -75,3 +87,159 @@ def get_status(instance_id: str) -> dict:
         }
     ready = all(j["status"] == "completed" for j in journeys.values()) if journeys else True
     return {"agent_id": instance_id, "loaded": True, "ready": ready, "journeys": journeys, "summary": summary}
+
+
+async def configure_shared_redis(redis_url: str, ttl_seconds: int = 86400) -> None:
+    """初始化共享 eval_status 后端（Redis 不可用/未配置时仅用本地状态，记录告警）。"""
+    global _SHARED_REDIS, _SHARED_TTL
+    _SHARED_TTL = max(60, int(ttl_seconds))
+    if not redis_url:
+        return
+    try:
+        import redis.asyncio as aioredis
+
+        client = aioredis.from_url(
+            redis_url,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=3.0,
+        )
+        await client.ping()
+    except Exception as exc:  # noqa: BLE001 - 共享状态不可用降级本地，不影响启动
+        logger.warning("共享 eval_status Redis 不可用（降级本地状态）：%s: %s", type(exc).__name__, exc)
+        return
+    _SHARED_REDIS = client
+
+
+async def close_shared_redis() -> None:
+    global _SHARED_REDIS
+    if _SHARED_REDIS is not None:
+        try:
+            await _SHARED_REDIS.aclose()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("关闭 eval_status Redis 失败：%s", exc)
+        _SHARED_REDIS = None
+
+
+def _local_payload(instance_id: str) -> dict[str, Any] | None:
+    with _LOCK:
+        if instance_id not in _ENTRIES:
+            return None
+        journeys = {
+            jid: {"status": e.status, "issues": e.issues, "detail": e.detail}
+            for jid, e in _ENTRIES.get(instance_id, {}).items()
+        }
+    return {"agent_id": instance_id, "loaded": True, "journeys": journeys}
+
+
+async def persist_instance(instance_id: str) -> None:
+    """把本地状态合并写入 Redis 共享键（非 pending 优先，避免 pending 覆盖完成态）。"""
+    client = _SHARED_REDIS
+    if client is None:
+        return
+    payload = _local_payload(instance_id)
+    if payload is None:
+        return
+    try:
+        existing = await _read_shared(instance_id)
+        if existing:
+            merged = {
+                str(k): v
+                for k, v in (existing.get("journeys") or {}).items()
+                if isinstance(v, dict)
+            }
+            for jid, j in (payload.get("journeys") or {}).items():
+                cur = merged.get(jid)
+                if cur is None or _rank(j) >= _rank(cur):
+                    merged[jid] = j
+            payload = {"agent_id": instance_id, "loaded": True, "journeys": merged}
+        await client.set(
+            f"{_KEY_PREFIX}{instance_id}",
+            json.dumps(payload, ensure_ascii=False),
+            ex=_SHARED_TTL,
+        )
+    except Exception as exc:  # noqa: BLE001 - 状态共享失败不影响评估主链路
+        logger.warning("persist eval_status 失败 instance=%s: %s: %s", instance_id, type(exc).__name__, exc)
+
+
+def schedule_persist(instance_id: str) -> None:
+    """有界后台持久化（失败仅告警；完成后自动回收 task 引用）。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(persist_instance(instance_id))
+    _PERSIST_TASKS.add(task)
+    task.add_done_callback(_PERSIST_TASKS.discard)
+
+
+async def drop_instance_shared(instance_id: str) -> None:
+    client = _SHARED_REDIS
+    if client is None:
+        return
+    try:
+        await client.delete(f"{_KEY_PREFIX}{instance_id}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("删除共享 eval_status 失败 instance=%s: %s", instance_id, exc)
+
+
+async def _read_shared(instance_id: str) -> dict[str, Any] | None:
+    client = _SHARED_REDIS
+    if client is None:
+        return None
+    try:
+        raw = await client.get(f"{_KEY_PREFIX}{instance_id}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("读取共享 eval_status 失败 instance=%s: %s", instance_id, exc)
+        return None
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        return None
+
+
+def _rank(journey: dict[str, Any]) -> int:
+    status = journey.get("status")
+    if status == "pending":
+        return 1
+    if status in ("completed", "failed", "blocked"):
+        return 2
+    return 0
+
+
+def _build_merged(instance_id: str, journeys: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    summary: dict[str, int] = {"pending": 0, "completed": 0, "failed": 0, "blocked": 0}
+    for j in journeys.values():
+        st = str(j.get("status") or "")
+        summary[st] = summary.get(st, 0) + 1
+    ready = all(j.get("status") == "completed" for j in journeys.values()) if journeys else True
+    return {
+        "agent_id": instance_id,
+        "loaded": True,
+        "ready": ready,
+        "journeys": journeys,
+        "summary": summary,
+    }
+
+
+async def get_status_shared(instance_id: str) -> dict[str, Any]:
+    """跨 pod 合并查询：本地状态 + Redis 共享状态（取进度较新的条目）。"""
+    local = get_status(instance_id)
+    shared = await _read_shared(instance_id)
+    if not shared:
+        return local
+    merged: dict[str, dict[str, Any]] = {
+        str(k): v for k, v in (shared.get("journeys") or {}).items() if isinstance(v, dict)
+    }
+    for jid, j in (local.get("journeys") or {}).items():
+        existing = merged.get(jid)
+        if existing is None or _rank(j) >= _rank(existing):
+            merged[jid] = j
+    loaded = bool(local.get("loaded") or shared.get("loaded"))
+    if not loaded:
+        return local
+    return _build_merged(instance_id, merged)

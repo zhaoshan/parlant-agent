@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from typing import Any
 
 DRAFT_VERSION = "draft"
@@ -37,3 +39,9 @@ def versioned_definition(
     agent["id"] = instance_id_for(agent_id, version)
     agent["version"] = version
     return out
+
+
+def definition_fingerprint(definition: dict[str, Any]) -> str:
+    """定义内容指纹（草稿变更感知 / 草稿评估缓存命名空间，与前端指纹同法）。"""
+    raw = json.dumps(definition, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()

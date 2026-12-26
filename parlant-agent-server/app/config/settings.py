@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     minio_secret_key: str = "infini_rag_flow"
     minio_secure: bool = False
     minio_skills_bucket: str = "parlant-skills"
+    # 共享评估缓存（已发布版本评估条目快照；Phase 2）
+    minio_eval_cache_bucket: str = "parlant-eval-cache"
+    eval_cache_max_entries: int = 5000
     # 链路观测原始结果归档（Langfuse 只留预览+引用；完整 payload 存对象存储）
     minio_artifacts_bucket: str = "parlant-artifacts"
     trace_artifact_ttl_days: int = 30

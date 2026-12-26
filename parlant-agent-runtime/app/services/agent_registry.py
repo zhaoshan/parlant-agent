@@ -113,6 +113,13 @@ class AgentRegistry:
                 cache_namespace = draft_cache_namespace(
                     instance_id.split("@", 1)[0], fetched.draft_fingerprint
                 )
+            from app.services.eval_cache_sync import load_draft_cache, pull_published_cache
+
+            if fetched.draft_fingerprint:
+                logical = instance_id.split("@", 1)[0]
+                await load_draft_cache(self._server, logical, fetched.draft_fingerprint)
+            else:
+                await pull_published_cache(self._server)
             agent = await self.load(
                 definition, wait_eval=wait_eval, cache_namespace=cache_namespace
             )

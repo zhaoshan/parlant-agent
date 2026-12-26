@@ -33,6 +33,7 @@ class AgentUnloader:
             return False
         await self.delete_entities(agent_id)
         eval_status.drop_instance(agent_id)
+        await eval_status.drop_instance_shared(agent_id)
         return True
 
     async def delete_entities(self, agent_id: str, *, delete_variables: bool = True) -> None:

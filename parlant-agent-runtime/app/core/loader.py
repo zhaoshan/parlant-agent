@@ -18,6 +18,7 @@ from app.core.builder import AgentBuilder
 from app.core.evaluator import AgentEvaluator
 from app.core.unloader import AgentUnloader
 from app.models.definition import AgentDefinition
+from app.patches.eval_cache_namespace import eval_cache_namespace
 
 
 class AgentLoader:
@@ -36,7 +37,6 @@ class AgentLoader:
         wait_eval: bool = False,
         cache_namespace: str = "",
     ) -> p.Agent:
-        _ = cache_namespace  # 阶段2 评估缓存命名空间（草稿 fingerprint 隔离）在此接入
         agent_def = definition.agent
         # 幂等清理：**无条件**先卸载再重建——不能只在本进程 find_agent 命中时才清：
         # variable_store 已外置 Mongo（持久化）而 AgentStore 瞬态，runtime 重启后
@@ -51,13 +51,22 @@ class AgentLoader:
             if await self._server.find_agent(id=agent_def.id):
                 await self._unloader.delete_entities(agent_def.id, delete_variables=False)
             raise
-        # 装配成功后调度后台评估（旅程分叉表 + 指南元数据；见 evaluator）
-        tasks = list(self._evaluator.evaluate_journeys_now(agent_def.id, list(journey_map.values())))
-        tasks.extend(self._evaluator.evaluate_guidelines_now())
-        if wait_eval and tasks:
-            # 发布/准备路径：同步等待评估完成（含失败/blocked 状态写入 eval_status），
-            # 不阻塞普通按需加载路径。
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # 装配成功后调度后台评估（旅程分叉表 + 指南元数据；见 evaluator）。
+        # contextvars 在 create_task 时拷贝：草稿命名空间对后台任务同样生效。
+        with eval_cache_namespace(cache_namespace):
+            tasks = list(self._evaluator.evaluate_journeys_now(agent_def.id, list(journey_map.values())))
+            tasks.extend(self._evaluator.evaluate_guidelines_now())
+            if wait_eval and tasks:
+                # 发布/准备路径：同步等待评估完成（含失败/blocked 状态写入 eval_status），
+                # 不阻塞普通按需加载路径。
+                await asyncio.gather(*tasks, return_exceptions=True)
+        if cache_namespace.startswith("draft:") and tasks:
+            # 草稿评估完成后写共享 Redis 短 TTL 缓存（不阻塞加载）
+            from app.services.eval_cache_sync import schedule_draft_save
+
+            parts = cache_namespace.split(":", 2)
+            if len(parts) == 3:
+                schedule_draft_save(self._server, parts[1], parts[2], tasks)
         return agent
 
     async def unload(self, agent_id: str) -> bool:

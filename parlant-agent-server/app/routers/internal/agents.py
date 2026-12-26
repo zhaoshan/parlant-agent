@@ -15,7 +15,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_settings
-from app.services.instance_ids import DRAFT_VERSION, instance_id_for, parse_instance_id
+from app.services.instance_ids import (
+    DRAFT_VERSION,
+    definition_fingerprint,
+    instance_id_for,
+    parse_instance_id,
+)
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
@@ -78,10 +83,13 @@ async def get_instance_definition(instance_id: str, request: Request) -> dict[st
         resolved_version = doc.get("version") if doc else None
     if not doc:
         raise HTTPException(status_code=404, detail=f"实例定义不存在：{instance_id}")
-    return {
+    out: dict[str, Any] = {
         "instance_id": instance_id,
         "agent_id": logical_id,
         "version": resolved_version,
         "status": doc.get("status"),
         "definition": doc["definition"],
     }
+    if version == DRAFT_VERSION:
+        out["draft_fingerprint"] = definition_fingerprint(doc["definition"])
+    return out

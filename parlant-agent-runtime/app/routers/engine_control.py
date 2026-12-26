@@ -72,7 +72,7 @@ async def configure_internal_api(app: FastAPI) -> None:
         ready = 该实例全部旅程评估 completed（无旅程=就绪）；逐旅程给出
         pending/completed/failed/blocked + 语义质检 issues（completed 也可能带 issues 告警）。
         """
-        return eval_status.get_status(agent_id)
+        return await eval_status.get_status_shared(agent_id)
 
     @app.post("/internal/agents/{agent_id}/ensure", dependencies=[Depends(require_internal_token)])
     async def ensure_agent(agent_id: str) -> dict[str, Any]:
@@ -103,13 +103,26 @@ async def configure_internal_api(app: FastAPI) -> None:
                 status_code=422,
                 detail=f"定义 agent.id({definition.agent.id}) 与路径 {agent_id} 不一致",
             )
+        is_draft = "@draft" in agent_id
+        if wait_eval and not is_draft:
+            from app.services.eval_cache_sync import pull_published_cache
+
+            await pull_published_cache(rt.server, force=True)
         try:
             agent = await rt.registry.load(definition, wait_eval=wait_eval)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"加载失败：{exc}") from exc
         out: dict[str, Any] = {"agent_id": agent_id, "loaded_agent": agent.id}
         if wait_eval:
-            out["eval_status"] = eval_status.get_status(agent_id)
+            status = await eval_status.get_status_shared(agent_id)
+            out["eval_status"] = status
+            if status.get("ready") and "@" in agent_id and not is_draft:
+                from app.services.eval_cache_sync import EvalCacheSyncError, upload_published_cache
+
+                try:
+                    out["cache_sync"] = await upload_published_cache(rt.server)
+                except EvalCacheSyncError as exc:
+                    raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return out
 
     @app.post("/internal/agents/{agent_id}/unload", dependencies=[Depends(require_internal_token)])

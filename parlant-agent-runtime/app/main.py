@@ -33,6 +33,7 @@ from app.models import parse_definition
 from app.patches.atomic_json_file import install_atomic_json_file_write
 from app.patches.deterministic_variables import install_deterministic_variable_ids
 from app.patches.do_generate import install_litellm_patches
+from app.patches.eval_cache_namespace import install_eval_cache_namespace_patch
 from app.patches.eval_model_split import install_eval_model_split
 from app.patches.journey_eval_braces import install_journey_eval_braces_patches
 from app.patches.journey_hash_stable import install_stable_journey_hash
@@ -56,6 +57,7 @@ def install_runtime_patches(tool_result_max_payload_kb: int = 512) -> None:
     install_atomic_json_file_write()  # 评估缓存原子写（根治 kill -9 截断）
     install_deterministic_variable_ids()  # 变量确定性 id/幂等创建（多 pod 共享变量 store）
     install_stable_journey_hash()     # 旅程评估稳定哈希（跨重启命中缓存）
+    install_eval_cache_namespace_patch()  # 评估缓存命名空间（草稿 fingerprint 隔离）
     install_eval_model_split()        # 评估/对话模型分流（EVAL_LITELLM_*）+ 模型护栏
     install_journey_eval_braces_patches()  # 旅程评估生成条件含 {var} 致父节点 prompt format KeyError（agent-167c28 实测）
     install_plugin_client_no_proxy()  # 插件工具客户端 trust_env=False（系统代理劫持 127.0.0.1:8818 致 ConnectError）
@@ -116,6 +118,10 @@ async def _load_published_agents() -> list[str]:
     if not settings.runtime_preload_published:
         print("ℹ️ RUNTIME_PRELOAD_PUBLISHED=false：跳过启动预热（首次请求按需加载）")
         return loaded
+
+    from app.services.eval_cache_sync import pull_published_cache
+
+    await pull_published_cache(rt.server, force=True)
 
     for doc in published:
         data = dict(doc["definition"])

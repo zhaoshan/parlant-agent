@@ -29,6 +29,11 @@ async def init_runtime(server: p.Server) -> EngineRuntime:
     global _RT
     registry = AgentRegistry(server)
     _RT = EngineRuntime(server=server, registry=registry)
+    from app.config import get_settings
+    from app.services import eval_status
+
+    settings = get_settings()
+    await eval_status.configure_shared_redis(settings.redis_url, settings.eval_status_ttl_seconds)
     # 按需加载 patch 的 resolver：任意请求落到本 pod 时，缺失实例自动向 server 拉定义加载
     from app.patches.on_demand_loading import set_agent_resolver
 

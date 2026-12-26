@@ -69,6 +69,7 @@ from app.routers import (
     health_router,
     internal_agents_router,
     internal_artifacts_router,
+    internal_eval_cache_router,
     internal_sessions_router,
     internal_settings_router,
     internal_skills_router,
@@ -89,6 +90,7 @@ from app.services import (
     SimulationService,
     SkillService,
 )
+from app.services.eval_cache import EvalCacheService
 from app.services.platform_settings import PlatformSettingsService
 from app.services.publish_lock import build_publish_lock
 from app.services.trace_artifacts import TraceArtifactService
@@ -139,19 +141,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.langfuse_public_key,
         settings.langfuse_secret_key,
     )
-    publish_lock = build_publish_lock()
-    agent_service = AgentDefinitionService(agent_repo, runtime_client, publish_lock=publish_lock)
-    session_service = SessionService(
-        runtime_client, session_repo, message_repo=message_repo, agent_repo=agent_repo
-    )
-    # 技能市场：技能文件存 MinIO（沿用 data-platform 的 boto3 path-style 对接），
-    # 元数据存 MySQL skills；启动时幂等建 bucket，MinIO 不可达仅告警不阻断启动。
     minio_client = MinioClient(
         settings.minio_endpoint,
         settings.minio_access_key,
         settings.minio_secret_key,
         settings.minio_secure,
     )
+    publish_lock = build_publish_lock()
+    eval_cache_service = EvalCacheService(
+        minio_client,
+        settings.minio_eval_cache_bucket,
+        max_entries=settings.eval_cache_max_entries,
+        snapshot_lock=publish_lock,
+    )
+    try:
+        await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_eval_cache_bucket)
+    except Exception as exc:  # noqa: BLE001 - MinIO 不可用仅告警，发布时会显式失败
+        log_warning(
+            logging.getLogger(__name__),
+            "eval-cache",
+            f"MinIO eval-cache bucket 初始化失败（{settings.minio_eval_cache_bucket}，{type(exc).__name__}: {exc}）",
+        )
+    agent_service = AgentDefinitionService(agent_repo, runtime_client, publish_lock=publish_lock)
+    session_service = SessionService(
+        runtime_client, session_repo, message_repo=message_repo, agent_repo=agent_repo
+    )
+    # 技能市场：技能文件存 MinIO（沿用 data-platform 的 boto3 path-style 对接），
+    # 元数据存 MySQL skills；启动时幂等建 bucket，MinIO 不可达仅告警不阻断启动。
     skill_service = SkillService(skill_repo, minio_client, settings.minio_skills_bucket)
     try:
         await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_skills_bucket)
@@ -193,6 +209,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.widget_deployment_repository = widget_repo
     app.state.runtime_client = runtime_client
     app.state.publish_lock = publish_lock
+    app.state.eval_cache_service = eval_cache_service
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
@@ -272,6 +289,7 @@ def create_app() -> FastAPI:
     app.include_router(internal_skills_router)
     app.include_router(internal_settings_router)
     app.include_router(internal_artifacts_router)
+    app.include_router(internal_eval_cache_router)
     # web widget 渠道（阶段5 §5.8）：公开 API + 管理 CRUD + 静态资源（loader/frame/demo）
     app.include_router(widget_public_router)
     app.include_router(widget_admin_router)

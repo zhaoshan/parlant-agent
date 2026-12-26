@@ -15,15 +15,15 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import structlog
 import parlant.sdk as p
+import structlog
 
-from app.services import eval_status
 from app.patches.eval_model_split import (
     current_eval_model,
     eval_model_proven,
     proven_eval_model_markers,
 )
+from app.services import eval_status
 from app.utils.eval_quality import check_journey
 
 logger = structlog.get_logger()
@@ -55,6 +55,7 @@ class AgentEvaluator:
         评估状态登记到 eval_status（server 模拟对话门禁 + eval_quality 语义质检）。
         """
         eval_status.mark_all_pending(instance_id, [str(j.id) for j in journeys])
+        eval_status.schedule_persist(instance_id)
         tasks: list[asyncio.Task[Any]] = []
         for journey in journeys:
             tasks.append(asyncio.create_task(self._evaluate_journey(instance_id, journey)))
@@ -68,10 +69,10 @@ class AgentEvaluator:
         _hash = ""
         cache_hit = None
         try:
-            _hash = self._server._evaluator._hash_journey_evaluation_request(  # noqa: SLF001
+            _hash = self._server._evaluator._hash_journey_evaluation_request(
                 journey=journey
             )
-            cached = await self._server._evaluator._journey_collection.find_one(  # noqa: SLF001
+            cached = await self._server._evaluator._journey_collection.find_one(
                 {"id": {"$eq": _hash}}
             )
             cache_hit = cached is not None
@@ -90,6 +91,7 @@ class AgentEvaluator:
                 f"env EVAL_PROVEN_MODEL_MARKERS，或预热 evaluation_cache 后重启"
             )
             eval_status.mark(instance_id, str(journey.id), "blocked", detail=detail)
+            await eval_status.persist_instance(instance_id)
             logger.warning(f"[eval质检] 旅程评估被模型护栏阻止 id={journey.id}：{detail}")
             print(f"⛔ 旅程评估被阻止（模型护栏）：{journey.title} ({journey.id})", flush=True)
             return
@@ -98,20 +100,21 @@ class AgentEvaluator:
         monitor = asyncio.create_task(self._monitor_eval_progress("旅程", journey.id, t0))
         try:
             result = await asyncio.wait_for(
-                self._server._evaluator.evaluate_journey(journey),  # noqa: SLF001
+                self._server._evaluator.evaluate_journey(journey),
                 # 1800s：零预加载后 loader 是唯一评估器（SDK __aexit__ 不再覆盖）。
                 # 历史完成 433-515s；2026-11-07 SiliconFlow 免费档限流、单调用延迟翻倍
                 # （14 节点串行 ≈ 840s）曾贴脸爆 900s——抬到 1800 留限流余量；
                 # 超时失败会整趟重来（缓存不写入），宁可等满勿频繁重试。
                 timeout=1800,
             )
-            await self._server._apply_single_evaluation(  # noqa: SLF001
+            await self._server._apply_single_evaluation(
                 "journey", journey.id, result
             )
             # 语义质检（2026-11 评估管线加固）：确定性规则交叉比对，幻觉/残缺即时响亮告警，
             # 并写入 eval_status 供 server 门禁与运维观测（不再静默卡死）。
             quality_issues = check_journey(journey, result.node_properties or {})
             eval_status.mark(instance_id, str(journey.id), "completed", issues=quality_issues)
+            await eval_status.persist_instance(instance_id)
             for q in quality_issues:
                 logger.warning(f"[eval质检] 旅程评估元数据可疑 id={journey.id}：{q}")
                 print(f"⚠️ [eval质检] {journey.title} ({journey.id})：{q}", flush=True)
@@ -126,6 +129,7 @@ class AgentEvaluator:
             print(f"✅ 旅程评估完成：{journey.title} ({journey.id})，分叉条件表已就绪", flush=True)
         except Exception as exc:  # noqa: BLE001 - 评估失败仅影响分叉推进
             eval_status.mark(instance_id, str(journey.id), "failed", detail=f"{type(exc).__name__}: {exc}")
+            await eval_status.persist_instance(instance_id)
             logger.info(
                 f"[eval诊断] 旅程评估失败 id={journey.id} 用时={_time.monotonic() - t0:.1f}s "
                 f"错误={type(exc).__name__}: {exc}"
@@ -150,14 +154,14 @@ class AgentEvaluator:
         `_evaluator` 上——误访问 `_evaluator._guideline_evaluations` 会 AttributeError，
         且会触发 load() 回滚删实体、殃及已调度的旅程评估任务（2026-10-22 踩过）。
         """
-        evaluator = self._server._evaluator  # noqa: SLF001
+        evaluator = self._server._evaluator
         tasks: list[asyncio.Task[Any]] = []
         for guideline_id, (args, func) in list(
-            self._server._guideline_evaluations.items()  # noqa: SLF001
+            self._server._guideline_evaluations.items()
         ):
             try:
                 # args = (guideline_id, GuidelineContent, tool_ids)；flags 用评估默认 False/True
-                fp = evaluator._hash_guideline_evaluation_request(  # noqa: SLF001
+                fp = evaluator._hash_guideline_evaluation_request(
                     args[1], args[2], False, True
                 )
             except Exception:  # noqa: BLE001 - 指纹失败退化为按 id 判重
@@ -175,10 +179,10 @@ class AgentEvaluator:
         t0 = _time.monotonic()
         # 模型护栏（同旅程，fail-closed）：缓存 miss 且模型未验证 → 拒绝评估，防幻觉元数据落缓存
         try:
-            _gh = self._server._evaluator._hash_guideline_evaluation_request(  # noqa: SLF001
+            _gh = self._server._evaluator._hash_guideline_evaluation_request(
                 args[1], args[2], False, True
             )
-            _g_cached = await self._server._evaluator._guideline_collection.find_one(  # noqa: SLF001
+            _g_cached = await self._server._evaluator._guideline_collection.find_one(
                 {"id": {"$eq": _gh}}
             )
         except Exception:  # noqa: BLE001 - 预判失败按未命中处理，交护栏决定
@@ -192,7 +196,7 @@ class AgentEvaluator:
         monitor = asyncio.create_task(self._monitor_eval_progress("指南", guideline_id, t0))
         try:
             result = await asyncio.wait_for(func(*args), timeout=900)
-            await self._server._apply_single_evaluation(  # noqa: SLF001
+            await self._server._apply_single_evaluation(
                 "guideline", guideline_id, result
             )
             if not (result.properties or {}):
@@ -219,7 +223,7 @@ class AgentEvaluator:
         while True:
             await asyncio.sleep(20)
             try:
-                pct = self._server._evaluator._progress_for(entity_id)  # noqa: SLF001
+                pct = self._server._evaluator._progress_for(entity_id)
             except Exception:  # noqa: BLE001 - 监控失败不影响评估
                 return
             now = _time.monotonic()

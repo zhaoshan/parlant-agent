@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
-import structlog
 from typing import Any
 
+import structlog
 import xxhash
+
+from app.patches.eval_cache_namespace import scoped_cache_key
 
 logger = structlog.get_logger()
 
@@ -32,9 +34,10 @@ def _stable_hash_journey(self: Any, journey: Any) -> str:
         for edge in journey.transitions
     ]
     edges_str = ",".join(sorted(edges)) if edges else ""
-    return xxhash.xxh3_128_hexdigest(
+    base = xxhash.xxh3_128_hexdigest(
         f"{journey.id}:{node_ids_str}:{edges_str}".encode()
     )
+    return scoped_cache_key(base)
 
 
 def install_stable_journey_hash() -> None:

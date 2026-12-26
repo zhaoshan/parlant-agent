@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     # 按需加载：向 server 拉取实例定义的超时与单 pod 实例数硬上限（Phase 1）
     runtime_fetch_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     runtime_max_loaded_instances: int = Field(default=100, ge=1, le=2000)
+    # Redis 协调层（共享 eval_status / 草稿评估缓存 / 后续 Streams 租约）
+    redis_url: str = ""
+    eval_status_ttl_seconds: int = Field(default=86400, ge=60, le=604800)
+    draft_eval_cache_ttl_seconds: int = Field(default=86400, ge=60, le=604800)
+    eval_cache_sync_enabled: bool = True
+    eval_cache_pull_timeout_seconds: float = Field(default=60.0, ge=1.0, le=120.0)
 
     # 基础设施；必需：.env 的 MONGO_URI / QDRANT_URL
     mongo_uri: str
