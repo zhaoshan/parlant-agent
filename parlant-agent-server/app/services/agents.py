@@ -200,14 +200,15 @@ class AgentDefinitionService:
         definition = dict(doc["definition"])
         definition.setdefault("agent", {})["version"] = target
 
-        # 推送 runtime 热加载（成功才落 published）
+        # 推送 runtime 热加载并同步等待评估（成功且评估就绪才落 published）
         try:
-            resp = await self._runtime.load_agent(agent_id, definition)
+            resp = await self._runtime.load_agent(agent_id, definition, wait_eval=True)
         except httpx.HTTPStatusError as exc:
             detail = exc.response.text[:400] if exc.response is not None else str(exc)
             raise PublishError(exc.response.status_code if exc.response else 500, detail) from exc
         except httpx.HTTPError as exc:
             raise PublishError(500, f"runtime 不可达：{exc}") from exc
+        self._assert_eval_ready(resp)
 
         # 落库：target 置 published（set_status 会把其它 published 置 archived）
         await self._repo.save(agent_id, definition, target, created_by="api", status=STATUS_PUBLISHED)
@@ -278,15 +279,29 @@ class AgentDefinitionService:
         parts[2] += 1
         return ".".join(str(n) for n in parts)
 
+    @staticmethod
+    def _assert_eval_ready(resp: dict[str, Any]) -> None:
+        status = resp.get("eval_status")
+        if isinstance(status, dict) and status.get("ready") is False:
+            journeys = status.get("journeys") or {}
+            parts = [
+                f"{jid}:{info.get('status')}"
+                for jid, info in journeys.items()
+                if isinstance(info, dict) and info.get("status") != "completed"
+            ]
+            detail = "；".join(parts) or str(status.get("detail") or "评估未就绪")
+            raise PublishError(422, f"评估未通过/被阻止：{detail}")
+
     async def _push_and_mark(self, agent_id: str, doc: dict[str, Any]) -> dict[str, Any]:
-        """推送给 runtime 热加载；成功后才置 published。"""
+        """推送给 runtime 热加载；成功且评估就绪后才置 published。"""
         try:
-            resp = await self._runtime.load_agent(agent_id, doc["definition"])
+            resp = await self._runtime.load_agent(agent_id, doc["definition"], wait_eval=True)
         except httpx.HTTPStatusError as exc:
             detail = exc.response.text[:400] if exc.response is not None else str(exc)
             raise PublishError(exc.response.status_code if exc.response else 500, detail) from exc
         except httpx.HTTPError as exc:
             raise PublishError(500, f"runtime 不可达：{exc}") from exc
+        self._assert_eval_ready(resp)
 
         await self._repo.set_status(agent_id, doc["version"], STATUS_PUBLISHED)
         return {"agent_id": agent_id, "version": doc["version"], "loaded_agent": resp["loaded_agent"]}

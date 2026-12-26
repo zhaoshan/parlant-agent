@@ -38,6 +38,9 @@ class MinioClient:
                 connect_timeout=3,
                 read_timeout=60,
                 retries={"max_attempts": 2},
+                # 显式禁用系统/环境代理：macOS 系统代理会劫持 HTTPS 上传（SSL EOF），
+                # 与 RuntimeClient/LangfuseClient 的 trust_env=False 约定一致。
+                proxies={},
             ),
         )
 

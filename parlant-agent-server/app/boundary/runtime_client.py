@@ -101,12 +101,18 @@ class RuntimeClient:
     # 加载（含旅程评估）可能跑数分钟：评估是多次 LLM 调用（草稿/新版本首次缓存未命中）。
     LOAD_TIMEOUT = 600.0
 
-    async def load_agent(self, agent_id: str, definition: dict[str, Any]) -> dict[str, Any]:
-        """把完整定义热加载进引擎（幂等）。"""
+    async def load_agent(
+        self,
+        agent_id: str,
+        definition: dict[str, Any],
+        *,
+        wait_eval: bool = False,
+    ) -> dict[str, Any]:
+        """把完整定义热加载进引擎（幂等）；wait_eval=True 等待评估并返回 eval_status。"""
         async with self._client(timeout=self.LOAD_TIMEOUT) as client:
             resp = await client.post(
                 f"{self._base}/internal/agents/{agent_id}/load",
-                json={"definition": definition},
+                json={"definition": definition, "wait_eval": wait_eval},
             )
             resp.raise_for_status()
             return resp.json()
