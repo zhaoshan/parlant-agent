@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import socket
 import time
 import uuid
 from typing import Any
 
+import httpx
 import structlog
 
 from app.config import get_settings
@@ -271,6 +273,7 @@ class SessionWorker:
                     return False, False
                 continue
             started = time.monotonic()
+            before_agent_ids = await self._state.agent_message_event_ids(sid)
             try:
                 with (
                     processing_epoch_scope(sid, epoch),
@@ -321,11 +324,83 @@ class SessionWorker:
                     log_warning(logger, "session-worker", f"fencing 失败（完成推进）session={sid} epoch={epoch}")
                     return False, False
                 await self._clear_failure(sid, boundary)
+                await self._push_ledger(sid, request_id, before_agent_ids)
                 logger.info(
                     f"[session-worker] turn completed session={sid} offset={boundary} "
                     f"processing_ms={(time.monotonic() - started) * 1000:.0f}"
                 )
         return False, False
+
+    async def _push_ledger(
+        self, sid: str, request_id: str, before_agent_ids: set[str]
+    ) -> None:
+        """本轮新增 agent 消息推送 server internal ledger（不依赖 SSE/连接；失败重试后告警）。"""
+        try:
+            events = await self._state.agent_message_events(sid, before_agent_ids)
+        except Exception as exc:  # noqa: BLE001 - ledger 源查询失败不影响处理主链路
+            log_warning(logger, "session-worker", f"查询本轮 agent 消息失败 session={sid}: {type(exc).__name__}")
+            return
+        if not events:
+            return
+        messages: list[dict[str, Any]] = []
+        for ev in events:
+            raw_data = ev.get("data")
+            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+            chunks = data.get("chunks")
+            if isinstance(chunks, list):
+                completed = bool(chunks) and chunks[-1] is None
+                content = "".join(str(c) for c in chunks if c is not None)
+                status = "completed" if completed else "streaming"
+            else:
+                content = str(data.get("message") or "")
+                status = "completed"
+            raw_participant = data.get("participant")
+            participant: dict[str, Any] = (
+                raw_participant if isinstance(raw_participant, dict) else {}
+            )
+            trace_id = ev.get("trace_id")
+            if trace_id in (None, "", "<main>"):
+                trace_id = None
+            messages.append(
+                {
+                    "message_id": str(ev.get("id") or ""),
+                    "request_id": request_id,
+                    "role": "agent",
+                    "content": content,
+                    "status": status,
+                    "event_offset": ev.get("offset"),
+                    "trace_id": trace_id,
+                    "agent_id": participant.get("id"),
+                    "agent_name": participant.get("display_name"),
+                    "sender_type": "ai",
+                }
+            )
+        messages = [m for m in messages if m["message_id"]]
+        if not messages:
+            return
+        settings = get_settings()
+        url = f"{settings.server_base_url}/api/internal/sessions/{sid}/ledger"
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if settings.internal_token:
+            headers["X-Internal-Token"] = settings.internal_token
+        for attempt in range(1, 4):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=8.0, trust_env=False, headers=headers
+                ) as client:
+                    resp = await client.post(url, content=json.dumps({"messages": messages}))
+                    resp.raise_for_status()
+                return
+            except Exception as exc:  # noqa: BLE001 - 重试后告警不阻断会话
+                if attempt >= 3:
+                    log_warning(
+                        logger,
+                        "session-worker",
+                        f"ledger 推送失败（重试耗尽）session={sid} count={len(messages)}: "
+                        f"{type(exc).__name__}: {exc}",
+                    )
+                    return
+                await asyncio.sleep(0.3 * attempt)
 
     async def _incr_failure(self, sid: str, boundary: int) -> int:
         try:

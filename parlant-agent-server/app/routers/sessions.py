@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 import httpx
@@ -29,7 +28,6 @@ from app.authz import (
     require,
 )
 from app.models import CustomerCreateBody, SessionCreateBody
-from app.utils.log_format import log_warning
 
 sessions_router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 customers_router = APIRouter(prefix="/api/customers", tags=["customers"])
@@ -271,8 +269,7 @@ async def stream_events(
 
     service = _svc(request)
 
-    async def _relay_with_recording() -> Any:
-        buf = b""
+    async def _relay() -> Any:
         async for chunk in service.stream_events(
             session_id,
             min_offset=min_offset,
@@ -280,19 +277,10 @@ async def stream_events(
             source=source,
             kinds=kinds,
         ):
-            buf += chunk
-            # SSE 帧以空行分隔（data: {...}\n\n）；边攒边切
-            while b"\n\n" in buf:
-                frame, buf = buf.split(b"\n\n", 1)
-                if frame:
-                    await _maybe_record_frame(service, session_id, frame)
-                    yield frame + b"\n\n"
-        if buf.strip():
-            await _maybe_record_frame(service, session_id, buf)
-            yield buf
+            yield chunk
 
     return StreamingResponse(
-        _relay_with_recording(),
+        _relay(),
         media_type="text/event-stream",
         # no-transform：明确禁止代理（含 Cloudflare 边缘/tunnel）对 SSE 流做 gzip/缓冲
         # 转换——否则浏览器 EventSource 收不到逐块事件，直到流关闭才一次性吐出。
@@ -302,24 +290,3 @@ async def stream_events(
             "X-Accel-Buffering": "no",
         },
     )
-
-
-async def _maybe_record_frame(service: Any, session_id: str, frame: bytes) -> None:
-    """解析单帧 `data: {json}`，若是 ai_agent 消息事件则落消息历史；任何失败不阻断透传。"""
-    try:
-        text = frame.decode("utf-8", errors="replace")
-        data_payload = None
-        for line in text.splitlines():
-            if line.startswith("data:"):
-                data_payload = line[5:].strip()
-                break
-        if not data_payload:
-            return
-        import json
-
-        event = json.loads(data_payload)
-        if event.get("kind") != "message" or event.get("source") != "ai_agent":
-            return
-        await service.record_agent_message(session_id, event)
-    except Exception as exc:  # noqa: BLE001 - 旁路记录失败不影响 SSE 透传
-        log_warning(logging.getLogger(__name__), "api-sessions", f"消息记录旁路失败 session={session_id}: {type(exc).__name__} {exc}")

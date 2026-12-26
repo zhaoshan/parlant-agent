@@ -181,13 +181,19 @@
 
   function setManual(on) { manualBar.classList.toggle('on', !!on); }
 
-  // ---------- SSE（min_offset 续传；断线 EventSource 自动重连） ----------
+  // ---------- SSE（min_offset 续传；断线主动 close + 用最新 offset 重连，避免重放旧事件） ----------
+  var sseGen = 0;
   function startSse(minOffset) {
     offset = minOffset;
-    es = new EventSource('/api/widget/sessions/' + encodeURIComponent(SID) +
-      '/events?key=' + encodeURIComponent(KEY) + '&token=' + encodeURIComponent(TOKEN) +
-      '&min_offset=' + offset + '&wait_for_data=60');
-    es.onmessage = function (e) {
+    var gen = ++sseGen;
+    var retryTimer = null;
+    function connect(since) {
+      if (gen !== sseGen) return;
+      if (es) { try { es.close(); } catch (err) {} }
+      es = new EventSource('/api/widget/sessions/' + encodeURIComponent(SID) +
+        '/events?key=' + encodeURIComponent(KEY) + '&token=' + encodeURIComponent(TOKEN) +
+        '&min_offset=' + since + '&wait_for_data=60');
+      es.onmessage = function (e) {
       var ev; try { ev = JSON.parse(e.data); } catch (err) { return; }
       var off = ev.offset || 0;
       if (off >= offset) offset = off + 1;
@@ -228,7 +234,18 @@
         });
         setManual(true);
       }
-    };
+      };
+      es.onerror = function () {
+        if (es) { try { es.close(); } catch (err) {} }
+        if (gen !== sseGen) return;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(function () {
+          retryTimer = null;
+          if (gen === sseGen) connect(offset);
+        }, 500);
+      };
+    }
+    connect(minOffset);
   }
   function cleanupStream(id) { delete streaming[id]; }
 

@@ -766,6 +766,7 @@ class DiagnosisService:
         langfuse_client: Any,
         settings: Settings,
         skill_service: Any | None = None,
+        lease_manager: Any | None = None,
     ) -> None:
         self._repo = diagnosis_repo
         self._sessions = session_repo
@@ -774,6 +775,7 @@ class DiagnosisService:
         self._langfuse = langfuse_client
         self._settings = settings
         self._skills = skill_service
+        self._lease = lease_manager
         self._tasks: set[asyncio.Task[Any]] = set()
 
     # ------------------------------------------------------------ 版本/定义
@@ -880,10 +882,24 @@ class DiagnosisService:
         return row
 
     async def recover_interrupted(self) -> int:
-        return await self._repo.fail_interrupted()
+        """仅回收租约已不存在的遗留任务（多副本下不误杀其它副本正在跑的任务）。"""
+        if self._lease is None or not getattr(self._lease, "enabled", False):
+            return await self._repo.fail_interrupted()
+        active = await self._repo.list_active_ids()
+        stale = [
+            tid for tid in active if not await self._lease.is_leased("diagnosis", tid)
+        ]
+        return await self._repo.fail_interrupted_ids(stale)
 
     # ------------------------------------------------------------ 后台执行
     async def _run(self, diag_id: str) -> None:
+        if self._lease is not None and getattr(self._lease, "enabled", False):
+            async with self._lease.hold("diagnosis", diag_id):
+                await self._run_impl(diag_id)
+            return
+        await self._run_impl(diag_id)
+
+    async def _run_impl(self, diag_id: str) -> None:
         row = await self._repo.get(diag_id)
         if not row:
             return

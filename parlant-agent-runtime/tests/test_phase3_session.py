@@ -215,6 +215,14 @@ async def test_worker_drain_fifo_and_failure_dlq__AC_MPOD_20(
             self.processed = max(self.processed, boundary)
             return True
 
+        async def agent_message_event_ids(self, sid: str) -> set[str]:
+            return set()
+
+        async def agent_message_events(
+            self, sid: str, exclude: set[str]
+        ) -> list[dict[str, Any]]:
+            return []
+
         async def fail_turn(self, sid: str, epoch: int, boundary: int, err: str, *, advance: bool) -> bool:
             self.failed.append((boundary, advance))
             if advance:
@@ -321,6 +329,14 @@ async def test_worker_stops_on_fencing_failure__AC_MPOD_21() -> None:
         async def complete_turn(self, sid: str, epoch: int, boundary: int, **kw: Any) -> bool:
             return False  # fencing lost
 
+        async def agent_message_event_ids(self, sid: str) -> set[str]:
+            return set()
+
+        async def agent_message_events(
+            self, sid: str, exclude: set[str]
+        ) -> list[dict[str, Any]]:
+            return []
+
         async def fail_turn(self, *args: Any, **kwargs: Any) -> bool:
             return False
 
@@ -345,3 +361,64 @@ async def test_worker_stops_on_fencing_failure__AC_MPOD_21() -> None:
     )
     clean, requeue = await worker._drain_session("s1")
     assert clean is False and requeue is False
+
+
+@pytest.mark.asyncio
+async def test_worker_ledger_push__AC_MPOD_24(monkeypatch: pytest.MonkeyPatch) -> None:
+    """worker 本轮新增 agent 消息（chunks/message）推送 server ledger，并携带 turn request_id。"""
+    from app.services.session_worker import SessionWorker
+
+    class _FakeState:
+        async def agent_message_events(self, sid: str, exclude: set[str]) -> list[dict[str, Any]]:
+            assert exclude == {"old-ev"}
+            return [
+                {
+                    "id": "ev-new",
+                    "offset": 12,
+                    "trace_id": "trace-1",
+                    "data": {
+                        "chunks": ["E2E ", "正常", None],
+                        "participant": {"id": "a1@1.0.0", "display_name": "Agent"},
+                    },
+                    "metadata": {},
+                }
+            ]
+
+    captured: dict[str, Any] = {}
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            captured["headers"] = kwargs.get("headers")
+
+        async def __aenter__(self) -> Any:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, content: str) -> _FakeResp:
+            captured["url"] = url
+            captured["body"] = json.loads(content)
+            return _FakeResp()
+
+    import json
+
+    import app.services.session_worker as sw
+
+    monkeypatch.setattr(sw.httpx, "AsyncClient", _FakeAsyncClient)
+    worker: Any = SessionWorker.__new__(SessionWorker)
+    worker._state = _FakeState()
+    await worker._push_ledger("s1", "req-turn-1", {"old-ev"})
+    assert captured["url"].endswith("/api/internal/sessions/s1/ledger")
+    msgs = captured["body"]["messages"]
+    assert len(msgs) == 1
+    assert msgs[0]["message_id"] == "ev-new"
+    assert msgs[0]["request_id"] == "req-turn-1"
+    assert msgs[0]["content"] == "E2E 正常"
+    assert msgs[0]["status"] == "completed"
+    assert msgs[0]["event_offset"] == 12
+    assert msgs[0]["trace_id"] == "trace-1"

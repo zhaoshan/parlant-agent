@@ -199,6 +199,7 @@ class SimulationService:
         settings: Settings,
         *,
         llm_call: Callable[[str, str], Awaitable[str]] | None = None,
+        lease_manager: Any | None = None,
     ) -> None:
         self._configs = config_repo
         self._runs = run_repo
@@ -206,6 +207,7 @@ class SimulationService:
         self._runtime = runtime
         self._settings = settings
         self._llm_call = llm_call
+        self._lease = lease_manager
         self._tasks: dict[str, asyncio.Task[Any]] = {}
 
     # ------------------------------------------------------------ 脚本 CRUD
@@ -350,10 +352,24 @@ class SimulationService:
         return current or row
 
     async def recover_interrupted(self) -> int:
-        return await self._runs.fail_interrupted()
+        """仅回收租约已不存在的遗留执行（多副本下不误杀其它副本的活跃仿真）。"""
+        if self._lease is None or not getattr(self._lease, "enabled", False):
+            return await self._runs.fail_interrupted()
+        active = await self._runs.list_active_ids()
+        stale = [
+            rid for rid in active if not await self._lease.is_leased("sim", rid)
+        ]
+        return await self._runs.fail_interrupted_ids(stale)
 
     # ------------------------------------------------------------ 后台执行
     async def _run(self, agent_id: str, run_id: str, cfg: dict[str, Any]) -> None:
+        if self._lease is not None and getattr(self._lease, "enabled", False):
+            async with self._lease.hold("sim", run_id):
+                await self._run_impl(agent_id, run_id, cfg)
+            return
+        await self._run_impl(agent_id, run_id, cfg)
+
+    async def _run_impl(self, agent_id: str, run_id: str, cfg: dict[str, Any]) -> None:
         session_id: str | None = None
         try:
             session_id = await self._run_inner(agent_id, run_id, cfg)
@@ -494,7 +510,7 @@ class SimulationService:
                 },
             )
             reply, last_offset = await self._wait_for_agent_reply(
-                agent_id, run_id, session_id, last_offset, turn_timeout
+                agent_id, run_id, session_id, last_offset, turn_timeout, request_id=request_id
             )
             if reply is None:
                 turns.append(
@@ -615,6 +631,8 @@ class SimulationService:
         session_id: str,
         start_offset: int,
         timeout: int,
+        *,
+        request_id: str | None = None,
     ) -> tuple[dict[str, Any] | None, int]:
         """等待本轮业务 Agent 全部回复完成（ready + stage=completed）。
 
@@ -704,7 +722,9 @@ class SimulationService:
                     if isinstance(agent_offset, int):
                         last_offset = max(last_offset, agent_offset + 1)
                     try:
-                        await self._sessions.record_agent_message(session_id, ev)
+                        await self._sessions.record_agent_message(
+                            session_id, ev, request_id=request_id
+                        )
                     except Exception as exc:  # noqa: BLE001 - 消息落库失败不阻断仿真
                         log_warning(
                             logger,

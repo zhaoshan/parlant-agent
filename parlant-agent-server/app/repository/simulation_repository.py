@@ -304,6 +304,34 @@ class SimRunRepository:
             await session.commit()
         return await self.get(agent_id, run_id)
 
+    async def list_active_ids(self) -> list[str]:
+        async with self._mysql.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(SimRun.id).where(SimRun.status.in_(ACTIVE_RUN_STATUSES))
+                )
+            ).scalars().all()
+        return [str(r) for r in rows]
+
+    async def fail_interrupted_ids(self, ids: list[str]) -> int:
+        if not ids:
+            return 0
+        now = _utcnow()
+        async with self._mysql.session_factory() as session:
+            res = await session.execute(
+                update(SimRun)
+                .where(SimRun.id.in_(ids), SimRun.status.in_(ACTIVE_RUN_STATUSES))
+                .values(
+                    status="failed",
+                    end_reason="interrupted",
+                    error="服务重启中断，可重新发起仿真",
+                    finished_at=now,
+                    updated_at=now,
+                )
+            )
+            await session.commit()
+        return int(getattr(res, "rowcount", 0) or 0)
+
     async def fail_interrupted(self) -> int:
         """服务启动时把上次进程遗留的 pending/running 执行标记为 failed（可重跑）。"""
         now = _utcnow()

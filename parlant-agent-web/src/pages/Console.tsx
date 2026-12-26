@@ -12,6 +12,7 @@ import type { AgentInfo, SessionLedgerRow, SessionMessage } from '../api/types'
 import { useApp } from '../store/app'
 import { SendIcon } from '../components/Icons'
 import { agentLabel } from '../utils/agent'
+import { startSseWithReconnect, type SseConnection } from '../utils/sse'
 
 function uuid() {
   return crypto.randomUUID()
@@ -46,7 +47,7 @@ export default function Console() {
   const [explicit, setExplicit] = useState(true) // 显式人工（带标识）/ 无痕代发
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const esRef = useRef<EventSource | null>(null)
+  const sseRef = useRef<SseConnection | null>(null)
   const offsetRef = useRef(0)
   const threadRef = useRef<HTMLDivElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -90,13 +91,16 @@ export default function Console() {
   }, [scope, loadQueue])
 
   const closeSse = () => {
-    esRef.current?.close()
-    esRef.current = null
+    sseRef.current?.close()
+    sseRef.current = null
   }
 
   const startSse = (sessionId: string, minOffset: number) => {
-    const es = new EventSource(sessionsApi.eventsUrl(sessionId, minOffset))
-    es.onmessage = (e) => {
+    let conn: SseConnection | null = null
+    conn = startSseWithReconnect({
+      initialOffset: minOffset,
+      urlForOffset: (since) => sessionsApi.eventsUrl(sessionId, since),
+      onMessage: (e) => {
       let ev: SseEvent
       try {
         ev = JSON.parse(e.data)
@@ -104,7 +108,10 @@ export default function Console() {
         return
       }
       const off = ev.offset ?? 0
-      if (off >= offsetRef.current) offsetRef.current = off + 1
+      if (off >= offsetRef.current) {
+        offsetRef.current = off + 1
+        conn?.updateOffset(offsetRef.current)
+      }
       if (ev.kind !== 'message') return
       const src = ev.source
       const text = ev.data?.message ?? ''
@@ -142,8 +149,9 @@ export default function Console() {
           return [...prev, makeMsg(ev.id, 'agent', text, off, st, st === 'human' ? name : null)]
         })
       }
-    }
-    esRef.current = es
+    },
+    })
+    sseRef.current = conn
   }
 
   const openSession = useCallback((row: SessionLedgerRow) => {

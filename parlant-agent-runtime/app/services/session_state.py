@@ -221,6 +221,32 @@ class SessionStateService:
     async def get_state(self, session_id: str) -> dict[str, Any] | None:
         return await self._state.find_one({"session_id": session_id})
 
+    async def agent_message_event_ids(self, session_id: str) -> set[str]:
+        cursor = self._events.find(
+            {
+                "session_id": session_id,
+                "source": "ai_agent",
+                "kind": "message",
+                "deleted": {"$ne": True},
+            },
+            projection={"id": 1},
+        )
+        return {str(d.get("id")) for d in await cursor.to_list(length=1000)}
+
+    async def agent_message_events(
+        self, session_id: str, exclude_ids: set[str]
+    ) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {
+            "session_id": session_id,
+            "source": "ai_agent",
+            "kind": "message",
+            "deleted": {"$ne": True},
+        }
+        if exclude_ids:
+            query["id"] = {"$nin": list(exclude_ids)}
+        cursor = self._events.find(query).sort("offset", 1).limit(200)
+        return [dict(d) for d in await cursor.to_list(length=200)]
+
     async def current_epoch(self, session_id: str) -> int:
         state = await self._state.find_one({"session_id": session_id})
         return int(state.get("processing_epoch", 0)) if state else 0

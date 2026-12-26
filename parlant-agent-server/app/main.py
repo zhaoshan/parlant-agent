@@ -93,6 +93,7 @@ from app.services import (
 from app.services.eval_cache import EvalCacheService
 from app.services.platform_settings import PlatformSettingsService
 from app.services.publish_lock import PublishLock, build_publish_lock
+from app.services.task_lease import TaskLeaseManager
 from app.services.trace_artifacts import TraceArtifactService
 
 
@@ -148,6 +149,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.minio_secure,
     )
     publish_lock = build_publish_lock()
+    task_lease = TaskLeaseManager(settings.redis_url)
     eval_cache_lock = PublishLock(settings.redis_url, ttl_seconds=60.0)
     eval_cache_service = EvalCacheService(
         minio_client,
@@ -212,6 +214,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.publish_lock = publish_lock
     app.state.eval_cache_service = eval_cache_service
     app.state.eval_cache_lock = eval_cache_lock
+    app.state.task_lease = task_lease
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
@@ -223,6 +226,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         langfuse_client,
         settings,
         skill_service=skill_service,
+        lease_manager=task_lease,
     )
     await diagnosis_service.recover_interrupted()
 
@@ -235,7 +239,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.platform_setting_repository = platform_setting_repo
     app.state.platform_settings_service = PlatformSettingsService(platform_setting_repo)
     simulation_service = SimulationService(
-        sim_config_repo, sim_run_repo, session_service, runtime_client, settings
+        sim_config_repo,
+        sim_run_repo,
+        session_service,
+        runtime_client,
+        settings,
+        lease_manager=task_lease,
     )
     await simulation_service.recover_interrupted()
     app.state.sim_config_repository = sim_config_repo
@@ -244,6 +253,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     await publish_lock.close()
     await eval_cache_lock.close()
+    await task_lease.close()
     await mongo.close()
     await mysql.close()
 

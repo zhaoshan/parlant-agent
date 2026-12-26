@@ -9,6 +9,7 @@ import { Switch } from './build/fields'
 import { agentInitial } from '../utils/agent'
 import { useResizableWidth } from '../hooks/useResizableWidth'
 import RailResizeHandle from '../components/RailResizeHandle'
+import { startSseWithReconnect, type SseConnection } from '../utils/sse'
 
 function uuid() {
   return crypto.randomUUID()
@@ -45,7 +46,7 @@ export default function Simulate() {
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [kw, setKw] = useState('')
-  const esRef = useRef<EventSource | null>(null)
+  const sseRef = useRef<SseConnection | null>(null)
   const offsetRef = useRef(0)
   const threadRef = useRef<HTMLDivElement>(null)
   // 首次进入（每个 Agent 首次拉到会话列表）：自动选中并展示第一条会话详情
@@ -76,8 +77,8 @@ export default function Simulate() {
   }, [messages])
 
   const closeSse = () => {
-    esRef.current?.close()
-    esRef.current = null
+    sseRef.current?.close()
+    sseRef.current = null
   }
 
   const [manual, setManual] = useState(false) // 人工服务中（引擎静默，消息仅人工坐席可见/回复）
@@ -110,8 +111,11 @@ export default function Simulate() {
   }
 
   const startSse = useCallback((sessionId: string, minOffset: number) => {
-    const es = new EventSource(sessionsApi.eventsUrl(sessionId, minOffset))
-    es.onmessage = (e) => {
+    let conn: SseConnection | null = null
+    conn = startSseWithReconnect({
+      initialOffset: minOffset,
+      urlForOffset: (since) => sessionsApi.eventsUrl(sessionId, since),
+      onMessage: (e) => {
       let ev: SseEvent
       try {
         ev = JSON.parse(e.data)
@@ -119,7 +123,10 @@ export default function Simulate() {
         return
       }
       const off = ev.offset ?? 0
-      if (off >= offsetRef.current) offsetRef.current = off + 1
+      if (off >= offsetRef.current) {
+        offsetRef.current = off + 1
+        conn?.updateOffset(offsetRef.current)
+      }
 
       if (ev.kind === 'status') {
         const s = ev.data?.status
@@ -172,11 +179,9 @@ export default function Simulate() {
         )
         setManual(true)
       }
-    }
-    es.onerror = () => {
-      // EventSource 自动重连；保持连接即可
-    }
-    esRef.current = es
+    },
+    })
+    sseRef.current = conn
   }, [currentUser.user_name])
 
   const openSession = useCallback(

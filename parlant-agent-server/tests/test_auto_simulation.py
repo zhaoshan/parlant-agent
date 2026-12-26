@@ -306,7 +306,7 @@ class FakeSessions:
         )
 
     async def record_agent_message(
-        self, session_id: str, event: dict[str, Any]
+        self, session_id: str, event: dict[str, Any], request_id: str | None = None
     ) -> dict[str, Any]:
         self.world.recorded_agent.append({"session_id": session_id, "event": copy.deepcopy(event)})
         self.world.messages.append(
@@ -314,6 +314,7 @@ class FakeSessions:
                 "message_id": event.get("id"),
                 "role": "agent",
                 "content": (event.get("data") or {}).get("message"),
+                "request_id": request_id,
                 "trace_id": event.get("trace_id"),
                 "event_offset": event.get("offset"),
             }

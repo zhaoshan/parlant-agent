@@ -42,8 +42,6 @@ class SessionService:
         self._repo = session_repo
         self._msg_repo = message_repo
         self._agent_repo = agent_repo
-        # session_id -> 前端生成的最新 request_id（SSE 侧给 Agent 回复共用）
-        self._pending_requests: dict[str, str] = {}
         self._agent_names: dict[str, str] = {}  # agent_id -> name（惰性缓存）
 
     # ------------------------------------------------------------ 客户（代理）
@@ -437,7 +435,7 @@ class SessionService:
         request_id = payload.get("metadata", {}).get("request_id") if isinstance(payload.get("metadata"), dict) else None
         event = await self._runtime.post_event(session_id, payload)
         if is_customer_msg or is_human_msg:
-            self._pending_requests[session_id] = request_id or self._gen_request_id()
+            effective_request_id = request_id or self._gen_request_id()
             try:
                 await self._repo.touch(
                     session_id,
@@ -448,9 +446,9 @@ class SessionService:
             if self._msg_repo:
                 try:
                     if is_customer_msg:
-                        await self.record_customer_message(session_id, payload, request_id or self._pending_requests[session_id], event)
+                        await self.record_customer_message(session_id, payload, effective_request_id, event)
                     else:
-                        await self.record_human_message(session_id, payload, request_id or self._pending_requests[session_id], event)
+                        await self.record_human_message(session_id, payload, effective_request_id, event)
                 except Exception as exc:  # noqa: BLE001 - 消息记录失败不阻断转发
                     self._note_ledger_error(session_id, exc)
         return event
@@ -554,8 +552,51 @@ class SessionService:
         except Exception as exc:  # noqa: BLE001 - 标题自动填充失败不影响消息记录/转发
             self._note_ledger_error(session_id, exc)
 
-    async def record_agent_message(self, session_id: str, event: dict[str, Any]) -> dict[str, Any] | None:
-        """Agent 每次回复记一条（role=agent）；流式：首条插入、完成更新（幂等 upsert）。"""
+    async def ingest_ledger(
+        self, session_id: str, messages: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """runtime worker 消息 ledger 落库（幂等 upsert；不依赖 SSE 旁路/pending map）。"""
+        if not self._msg_repo:
+            return {"session_id": session_id, "recorded": 0}
+        ledger = await self._repo.get(session_id)
+        logical_agent_id = (ledger or {}).get("agent_id")
+        recorded = 0
+        for msg in messages:
+            message_id = str(msg.get("message_id") or "")
+            if not message_id:
+                continue
+            agent_id = logical_agent_id or msg.get("agent_id")
+            agent_name = msg.get("agent_name") or (
+                await self._agent_name(str(agent_id)) if agent_id else None
+            )
+            trace_id = msg.get("trace_id")
+            if trace_id in (None, "", "<main>"):
+                trace_id = None
+            await self._msg_repo.upsert(
+                session_id=session_id,
+                request_id=str(msg.get("request_id") or self._gen_request_id()),
+                message_id=message_id,
+                role=str(msg.get("role") or "agent"),
+                content=str(msg.get("content") or ""),
+                agent_id=str(agent_id) if agent_id else None,
+                agent_name=agent_name,
+                trace_id=trace_id,
+                status=str(msg.get("status") or "completed"),
+                event_offset=msg.get("event_offset"),
+                sender_type=str(msg.get("sender_type") or "ai"),
+                human_agent_id=msg.get("human_agent_id"),
+                human_agent_name=msg.get("human_agent_name"),
+            )
+            recorded += 1
+        return {"session_id": session_id, "recorded": recorded}
+
+    async def record_agent_message(
+        self, session_id: str, event: dict[str, Any], request_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """Agent 每次回复记一条（role=agent）；流式：首条插入、完成更新（幂等 upsert）。
+
+        `request_id` 由调用方（仿真轮次/worker）传入；不再依赖 session 级 pending map。
+        """
         if not self._msg_repo:
             return None
         data = event.get("data") or {}
@@ -574,10 +615,9 @@ class SessionService:
         trace_id = event.get("trace_id")
         if trace_id in (None, "", "<main>"):
             trace_id = None
-        request_id = self._pending_requests.get(session_id) or self._gen_request_id()
         return await self._msg_repo.upsert(
             session_id=session_id,
-            request_id=request_id,
+            request_id=request_id or self._gen_request_id(),
             message_id=event.get("id") or self._gen_request_id(),
             role="agent",
             content=content,
