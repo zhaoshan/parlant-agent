@@ -27,8 +27,14 @@ def build_health_payload(
     if detailed:
         payload["loaded"] = loaded
         if eval_status is not None:
-            payload["eval_summary"] = {
-                item["agent_id"]: eval_status.get_status(item["agent_id"]).get("summary", {})
-                for item in loaded
-            }
+            helper = getattr(eval_status, "status_key", None)
+            summary: dict[str, Any] = {}
+            for item in loaded:
+                key = (
+                    helper(item["agent_id"], str(item.get("draft_fingerprint") or ""))
+                    if helper is not None
+                    else item["agent_id"]
+                )
+                summary[item["agent_id"]] = eval_status.get_status(key).get("summary", {})
+            payload["eval_summary"] = summary
     return payload

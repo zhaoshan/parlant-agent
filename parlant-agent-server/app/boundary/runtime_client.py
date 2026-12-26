@@ -76,15 +76,22 @@ class RuntimeClient:
             resp.raise_for_status()
             return resp.json()
 
-    async def eval_status(self, agent_id: str) -> dict[str, Any]:
+    async def eval_status(
+        self, agent_id: str, *, draft_fingerprint: str | None = None
+    ) -> dict[str, Any]:
         """查询 runtime 侧某实例的评估就绪状态（2026-11 评估管线加固，模拟对话门禁）。
 
         返回 {ready, journeys: {journey_id: {status, issues, detail}}, summary}；
         ready=False 时 journeys 里的 pending/failed/blocked 即拦截原因。
+        草稿传 `draft_fingerprint` 查询该内容指纹独立状态（避免旧草稿 completed 误放行）。
         """
+        params: dict[str, str] = {}
+        if draft_fingerprint:
+            params["draft_fingerprint"] = draft_fingerprint
         async with self._client() as client:
             resp = await client.get(
-                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/eval-status"
+                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/eval-status",
+                params=params,
             )
             resp.raise_for_status()
             return resp.json()

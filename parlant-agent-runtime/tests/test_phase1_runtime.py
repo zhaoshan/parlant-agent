@@ -23,6 +23,9 @@ class _FakeLoader:
         self.calls.append((definition.agent.id, cache_namespace, wait_eval))
         return SimpleNamespace(id=definition.agent.id)
 
+    async def unload(self, agent_id: str) -> bool:
+        return True
+
 
 def _registry(fetcher: Any, *, max_instances: int | None = 100) -> tuple[AgentRegistry, _FakeLoader]:
     loader = _FakeLoader()
@@ -31,6 +34,7 @@ def _registry(fetcher: Any, *, max_instances: int | None = 100) -> tuple[AgentRe
     reg._loader = loader  # type: ignore[assignment]
     reg._agents = {}
     reg._definitions = {}
+    reg._draft_fingerprints = {}
     reg._fetcher = fetcher
     reg._max_instances = max_instances
     reg._ensure_locks = {}
@@ -74,6 +78,42 @@ async def test_registry_ensure_singleflight_and_capacity__AC_MPOD_13() -> None:
     await reg2.ensure("a1@draft")
     assert draft_fetched == ["a1@draft"]
     assert loader2.calls == [("a1@draft", "draft:a1:fp123", False)]
+    assert reg2.draft_fingerprint("a1@draft") == "fp123"
+
+
+@pytest.mark.asyncio
+async def test_draft_fingerprint_change_reloads__AC_MPOD_27() -> None:
+    """同一 pod：草稿 fingerprint 未变复用；变更后自动重载并使用新命名空间。"""
+    sequence = iter(["fp1", "fp1", "fp2"])
+    fetched: list[str] = []
+
+    async def fetcher(instance_id: str) -> FetchedInstance:
+        fp = next(sequence)
+        fetched.append(fp)
+        return FetchedInstance(
+            definition={
+                "agent": {"id": "a1", "name": f"draft-{fp}", "version": "draft"}
+            },
+            draft_fingerprint=fp,
+        )
+
+    reg, loader = _registry(fetcher)
+    await reg.ensure("a1@draft")
+    assert loader.calls == [("a1@draft", "draft:a1:fp1", False)]
+    # 同 fingerprint：复用已加载实例，不重载
+    await reg.ensure("a1@draft")
+    assert loader.calls == [("a1@draft", "draft:a1:fp1", False)]
+    # fingerprint 变化：重载并使用新缓存命名空间
+    await reg.ensure("a1@draft")
+    assert loader.calls == [
+        ("a1@draft", "draft:a1:fp1", False),
+        ("a1@draft", "draft:a1:fp2", False),
+    ]
+    assert reg.draft_fingerprint("a1@draft") == "fp2"
+    assert fetched == ["fp1", "fp1", "fp2"]
+    assert reg.loaded_info()[0]["draft_fingerprint"] == "fp2"
+    # unload 清理 fingerprint 记录
+    await reg.unload("a1@draft") if hasattr(reg, "_loader") else None
 
 
 class _FakeVariableStore:

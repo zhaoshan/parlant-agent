@@ -26,7 +26,11 @@ from app.repository import (
     SessionMessageRepository,
     UserSessionRepository,
 )
-from app.services.instance_ids import DRAFT_VERSION, instance_id_for
+from app.services.instance_ids import (
+    DRAFT_VERSION,
+    definition_fingerprint,
+    instance_id_for,
+)
 from app.utils.log_format import log_info, log_warning
 
 
@@ -111,6 +115,7 @@ class SessionService:
         构建默认值）。在实例就绪（草稿已加载 / 线上已加载）后、建会话前写入 runtime ——
         保证覆盖落在本次会话绑定的实例上；任何覆盖失败不阻断会话创建，结果并入响应。
         """
+        draft_fingerprint: str | None = None
         if mode == "draft":
             doc = await self._draft_doc(agent_id)
             if not doc:
@@ -118,6 +123,7 @@ class SessionService:
             version = DRAFT_VERSION
             status = DRAFT_VERSION
             instance_id = instance_id_for(agent_id, DRAFT_VERSION)
+            draft_fingerprint = definition_fingerprint(doc["definition"])
         else:
             doc = await self._agent_repo.get_published(agent_id) if self._agent_repo else None
             if not doc:
@@ -131,7 +137,12 @@ class SessionService:
         # 退化由 eval_quality 质检告警暴露）。
         if source == "simulate":
             await self._ensure_for_gate(instance_id)
-            await self._assert_eval_ready(instance_id)
+            if mode == "draft":
+                # ensure 会按最新草稿 fingerprint 重载；门禁查询前再取最新指纹，避免并发编辑错配
+                latest = await self._draft_doc(agent_id)
+                if latest:
+                    draft_fingerprint = definition_fingerprint(latest["definition"])
+            await self._assert_eval_ready(instance_id, draft_fingerprint=draft_fingerprint)
         # 2) 绑定版本化实例建会话：实际接收请求的 runtime pod 按需加载该实例
         # （on_demand_loading patch：SessionModule.create 前 ensure），server 不推负载/不查 list_loaded。
         session = await self._runtime.create_session(instance_id, customer_id, title)
@@ -244,10 +255,14 @@ class SessionService:
                 f"模拟门禁前 ensure 失败 {instance_id}: {type(exc).__name__}: {exc}",
             )
 
-    async def _assert_eval_ready(self, instance_id: str) -> None:
+    async def _assert_eval_ready(
+        self, instance_id: str, *, draft_fingerprint: str | None = None
+    ) -> None:
         """模拟对话门禁：实例旅程评估全部 completed 才放行，否则 409 列出拦截原因。"""
         try:
-            st = await self._runtime.eval_status(instance_id)
+            st = await self._runtime.eval_status(
+                instance_id, draft_fingerprint=draft_fingerprint
+            )
         except Exception as exc:  # noqa: BLE001 - 状态查询失败降级放行，不阻断模拟
             log_warning(logging.getLogger(__name__), "session-service", f"评估状态查询失败（降级放行）{instance_id}: {exc}")
             return
@@ -278,9 +293,12 @@ class SessionService:
         try:
             if mode == "draft":
                 instance_id = instance_id_for(agent_id, DRAFT_VERSION)
-            else:
-                version = await self._published_version(agent_id)
-                instance_id = instance_id_for(agent_id, version) if version else agent_id
+                await self._ensure_for_gate(instance_id)
+                latest = await self._draft_doc(agent_id)
+                fp = definition_fingerprint(latest["definition"]) if latest else None
+                return await self._runtime.eval_status(instance_id, draft_fingerprint=fp)
+            version = await self._published_version(agent_id)
+            instance_id = instance_id_for(agent_id, version) if version else agent_id
             await self._ensure_for_gate(instance_id)
             return await self._runtime.eval_status(instance_id)
         except Exception as exc:  # noqa: BLE001 - 轮询查询永不 500

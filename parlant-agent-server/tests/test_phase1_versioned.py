@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.repository import STATUS_ARCHIVED, STATUS_DRAFT, STATUS_PUBLISHED
 from app.routers.internal.agents import get_instance_definition
 from app.services.agents import AgentDefinitionService, PublishError
+from app.services.instance_ids import definition_fingerprint
 from app.services.publish_lock import PublishLock
 from app.services.sessions import SessionService
 
@@ -81,6 +82,7 @@ class FakeRuntime:
         self.ensures: list[str] = []
         self.created: list[tuple[str, str, str | None]] = []
         self.overrides: list[tuple[str, str, dict[str, Any]]] = []
+        self.eval_status_calls: list[tuple[str, str | None]] = []
         self.eval_status_value: dict[str, Any] = {"ready": True, "journeys": {}}
 
     async def load_agent(
@@ -97,7 +99,10 @@ class FakeRuntime:
         self.ensures.append(instance_id)
         return {"agent_id": instance_id, "loaded": True}
 
-    async def eval_status(self, instance_id: str) -> dict[str, Any]:
+    async def eval_status(
+        self, instance_id: str, *, draft_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        self.eval_status_calls.append((instance_id, draft_fingerprint))
         return self.eval_status_value
 
     async def create_session(
@@ -218,3 +223,31 @@ async def test_internal_instance_definition_endpoint__AC_MPOD_15() -> None:
     with pytest.raises(HTTPException) as exc:
         await get_instance_definition("a1@9.9.9", req)  # type: ignore[arg-type]
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_draft_session_gate_uses_draft_fingerprint__AC_MPOD_27() -> None:
+    draft_def = {"agent": {"id": "a1", "name": "Draft", "version": "draft"}}
+    repo = FakeRepo()
+    await repo.save("a1", draft_def, "draft")
+    rt = FakeRuntime()
+
+    class _SessionRepo:
+        async def create(self, **kw: Any) -> dict[str, Any]:
+            return {"session_id": kw["session_id"], **kw}
+
+    svc = SessionService(rt, _SessionRepo(), agent_repo=repo)  # type: ignore[arg-type]
+    out = await svc.create_session(
+        "a1", "cust-1", user_id="u1", source="simulate", mode="draft"
+    )
+    fp = definition_fingerprint(draft_def)
+    assert rt.ensures == ["a1@draft"]
+    assert rt.eval_status_calls == [("a1@draft", fp)]
+    assert rt.created == [("a1@draft", "cust-1", None)]
+    assert out["ledger"]["agent_instance_id"] == "a1@draft"
+    assert out["ledger"]["agent_status"] == "draft"
+
+    # eval_status 轮询也带最新指纹
+    rt.eval_status_calls.clear()
+    await svc.eval_status("a1", mode="draft")
+    assert rt.eval_status_calls == [("a1@draft", fp)]

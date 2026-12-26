@@ -39,7 +39,13 @@ class AgentEvaluator:
         # （并发双写缓存 + 白烧 LLM）；内容变了指纹不同 → 照常重评（热加载/发布新版本）。
         self._guideline_eval_scheduled: dict[str, str] = {}
 
-    def evaluate_journeys_now(self, instance_id: str, journeys: list[p.Journey]) -> list[asyncio.Task[Any]]:
+    def evaluate_journeys_now(
+        self,
+        instance_id: str,
+        journeys: list[p.Journey],
+        *,
+        status_key: str | None = None,
+    ) -> list[asyncio.Task[Any]]:
         """热加载旅程**后台评估**并应用节点元数据（journey_node.reachable_follow_ups 等）。
 
         背景：SDK 的评估-应用（_process_evaluations → _apply_single_evaluation）只在
@@ -54,11 +60,12 @@ class AgentEvaluator:
         不受影响）；完成时打印日志。评估失败仅影响分叉推进，不阻断加载。
         评估状态登记到 eval_status（server 模拟对话门禁 + eval_quality 语义质检）。
         """
-        eval_status.mark_all_pending(instance_id, [str(j.id) for j in journeys])
-        eval_status.schedule_persist(instance_id)
+        status_key = status_key or instance_id
+        eval_status.mark_all_pending(status_key, [str(j.id) for j in journeys])
+        eval_status.schedule_persist(status_key)
         tasks: list[asyncio.Task[Any]] = []
         for journey in journeys:
-            tasks.append(asyncio.create_task(self._evaluate_journey(instance_id, journey)))
+            tasks.append(asyncio.create_task(self._evaluate_journey(status_key, journey)))
         return tasks
 
     async def _evaluate_journey(self, instance_id: str, journey: p.Journey) -> None:

@@ -45,6 +45,8 @@ class AgentRegistry:
         self._loader: AgentLoader = AgentLoader(server)
         self._agents: dict[str, p.Agent] = {}
         self._definitions: dict[str, AgentDefinition] = {}
+        # 草稿实例 id (`{agent_id}@draft`) → 当前已加载草稿定义 fingerprint（变更即重载）
+        self._draft_fingerprints: dict[str, str] = {}
         self._fetcher = fetcher or fetch_instance_definition
         self._max_instances = max_instances
         self._ensure_locks: dict[str, asyncio.Lock] = {}
@@ -84,12 +86,19 @@ class AgentRegistry:
     def has(self, instance_id: str) -> bool:
         return instance_id in self._agents
 
+    def draft_fingerprint(self, instance_id: str) -> str | None:
+        return self._draft_fingerprints.get(instance_id)
+
     async def ensure(self, instance_id: str, *, wait_eval: bool = False) -> p.Agent:
         """单飞确保实例已在本 pod 加载：本地缺失则从 server 拉定义并按需加载。
 
         `[{agent_id}@{version} / @draft / 旧裸 id]` 均由 server 内部端点解析；同 pod 同
-        实例并发请求共享一个 asyncio.Lock，只拉取/加载一次。
+        实例并发请求共享一个 asyncio.Lock。
+        草稿 `@draft` 每次 ensure 都会拉取最新定义指纹：与本地已加载 fingerprint 不同时
+        自动重载并触发新 fingerprint 命名空间下的评估，避免同 pod 继续使用旧草稿。
         """
+        if instance_id.endswith("@draft"):
+            return await self._ensure_draft(instance_id, wait_eval=wait_eval)
         existing = self._agents.get(instance_id)
         if existing is not None:
             return existing
@@ -106,25 +115,55 @@ class AgentRegistry:
             from app.models import parse_definition
 
             definition = parse_definition(data)
+            from app.services.eval_cache_sync import pull_published_cache
+
+            await pull_published_cache(self._server)
+            agent = await self.load(definition, wait_eval=wait_eval)
+            logger.info(
+                f"[on-demand] 实例已按需加载 instance={instance_id} "
+                f"on_demand_load_ms={(time.monotonic() - started) * 1000:.1f}"
+            )
+            return agent
+
+    async def _ensure_draft(self, instance_id: str, *, wait_eval: bool = False) -> p.Agent:
+        lock = self._ensure_locks.setdefault(instance_id, asyncio.Lock())
+        async with lock:
+            existing = self._agents.get(instance_id)
+            loaded_fp = self._draft_fingerprints.get(instance_id, "")
+            try:
+                fetched = await self._fetcher(instance_id)
+            except Exception as exc:
+                if existing is not None:
+                    logger.warning(
+                        f"[on-demand] 草稿定义拉取失败，沿用本地已加载实例 instance={instance_id} "
+                        f"error={type(exc).__name__}: {exc}"
+                    )
+                    return existing
+                raise
+            new_fp = fetched.draft_fingerprint or ""
+            if existing is not None and loaded_fp == new_fp:
+                return existing
+            started = time.monotonic()
+            data = copy.deepcopy(fetched.definition)
+            data.setdefault("agent", {})["id"] = instance_id
+            from app.models import parse_definition
+
+            definition = parse_definition(data)
             cache_namespace = ""
-            if fetched.draft_fingerprint:
+            logical = instance_id.split("@", 1)[0]
+            if new_fp:
+                from app.services.eval_cache_sync import load_draft_cache
                 from app.services.instance_ids import draft_cache_namespace
 
-                cache_namespace = draft_cache_namespace(
-                    instance_id.split("@", 1)[0], fetched.draft_fingerprint
-                )
-            from app.services.eval_cache_sync import load_draft_cache, pull_published_cache
-
-            if fetched.draft_fingerprint:
-                logical = instance_id.split("@", 1)[0]
-                await load_draft_cache(self._server, logical, fetched.draft_fingerprint)
-            else:
-                await pull_published_cache(self._server)
+                cache_namespace = draft_cache_namespace(logical, new_fp)
+                await load_draft_cache(self._server, logical, new_fp)
             agent = await self.load(
                 definition, wait_eval=wait_eval, cache_namespace=cache_namespace
             )
+            self._draft_fingerprints[instance_id] = new_fp
+            action = "草稿实例已重载（fingerprint 变化）" if existing is not None else "草稿实例已按需加载"
             logger.info(
-                f"[on-demand] 实例已按需加载 instance={instance_id} "
+                f"[on-demand] {action} instance={instance_id} fingerprint={new_fp[:12]} "
                 f"on_demand_load_ms={(time.monotonic() - started) * 1000:.1f}"
             )
             return agent
@@ -134,6 +173,7 @@ class AgentRegistry:
         ok = await self._loader.unload(agent_id)
         self._agents.pop(agent_id, None)
         self._definitions.pop(agent_id, None)
+        self._draft_fingerprints.pop(agent_id, None)
         return ok
 
     def get(self, agent_id: str) -> p.Agent | None:
@@ -146,13 +186,14 @@ class AgentRegistry:
         """当前 pod 已加载实例摘要（internal/health 用；不含敏感数据）。"""
         out: list[dict[str, Any]] = []
         for aid, definition in self._definitions.items():
-            out.append(
-                {
-                    "agent_id": aid,
-                    "version": getattr(definition.agent, "version", None),
-                    "loaded": True,
-                }
-            )
+            item: dict[str, Any] = {
+                "agent_id": aid,
+                "version": getattr(definition.agent, "version", None),
+                "loaded": True,
+            }
+            if aid in self._draft_fingerprints:
+                item["draft_fingerprint"] = self._draft_fingerprints[aid]
+            out.append(item)
         return sorted(out, key=lambda x: x["agent_id"])
 
     def definition(self, agent_id: str) -> AgentDefinition | None:

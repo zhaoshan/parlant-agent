@@ -58,7 +58,8 @@ def mark_all_pending(instance_id: str, journey_ids: list[str]) -> None:
 
 def drop_instance(instance_id: str) -> None:
     with _LOCK:
-        _ENTRIES.pop(instance_id, None)
+        for key in [k for k in _ENTRIES if k == instance_id or k.startswith(f"{instance_id}#")]:
+            _ENTRIES.pop(key, None)
 
 
 def get_status(instance_id: str) -> dict:
@@ -179,7 +180,15 @@ async def drop_instance_shared(instance_id: str) -> None:
     if client is None:
         return
     try:
-        await client.delete(f"{_KEY_PREFIX}{instance_id}")
+        keys = [f"{_KEY_PREFIX}{instance_id}"]
+        # 草稿按 fingerprint 派生状态键也一并清理
+        if instance_id.endswith("@draft"):
+            try:
+                async for k in client.scan_iter(match=f"{_KEY_PREFIX}{instance_id}#*", count=100):
+                    keys.append(str(k))
+            except Exception as exc:  # noqa: BLE001 - scan 失败仍清理基础键
+                logger.warning("扫描草稿评估状态键失败 instance=%s: %s", instance_id, exc)
+        await client.delete(*keys)
     except Exception as exc:  # noqa: BLE001
         logger.warning("删除共享 eval_status 失败 instance=%s: %s", instance_id, exc)
 
@@ -226,10 +235,24 @@ def _build_merged(instance_id: str, journeys: dict[str, dict[str, Any]]) -> dict
     }
 
 
-async def get_status_shared(instance_id: str) -> dict[str, Any]:
-    """跨 pod 合并查询：本地状态 + Redis 共享状态（取进度较新的条目）。"""
-    local = get_status(instance_id)
-    shared = await _read_shared(instance_id)
+def status_key(instance_id: str, draft_fingerprint: str = "") -> str:
+    """草稿评估状态按 fingerprint 独立键（草稿变更后旧 completed 不误导新指纹门禁）。"""
+    if instance_id.endswith("@draft") and draft_fingerprint:
+        return f"{instance_id}#{draft_fingerprint}"
+    return instance_id
+
+
+async def get_status_shared(
+    instance_id: str, *, status_key_override: str | None = None
+) -> dict[str, Any]:
+    """跨 pod 合并查询：本地状态 + Redis 共享状态（取进度较新的条目）。
+
+    `status_key_override` 用于草稿按 fingerprint 隔离的状态键；返回的 agent_id 保持原实例 id。
+    """
+    lookup = status_key_override or instance_id
+    local = get_status(lookup)
+    local["agent_id"] = instance_id
+    shared = await _read_shared(lookup)
     if not shared:
         return local
     merged: dict[str, dict[str, Any]] = {

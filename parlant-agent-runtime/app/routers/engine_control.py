@@ -66,13 +66,15 @@ async def configure_internal_api(app: FastAPI) -> None:
         return {"tools": builtin_tool_catalog()}
 
     @app.get("/internal/agents/{agent_id}/eval-status", dependencies=[Depends(require_internal_token)])
-    async def agent_eval_status(agent_id: str) -> dict[str, Any]:
+    async def agent_eval_status(agent_id: str, draft_fingerprint: str = "") -> dict[str, Any]:
         """评估就绪状态（2026-11 评估管线加固）：server 建模拟会话前的门禁查询。
 
         ready = 该实例全部旅程评估 completed（无旅程=就绪）；逐旅程给出
         pending/completed/failed/blocked + 语义质检 issues（completed 也可能带 issues 告警）。
+        草稿按 `draft_fingerprint` 派生独立状态键，避免旧草稿 completed 误放行新草稿。
         """
-        return await eval_status.get_status_shared(agent_id)
+        key = eval_status.status_key(agent_id, draft_fingerprint)
+        return await eval_status.get_status_shared(agent_id, status_key_override=key)
 
     @app.post("/internal/agents/{agent_id}/ensure", dependencies=[Depends(require_internal_token)])
     async def ensure_agent(agent_id: str) -> dict[str, Any]:
@@ -82,7 +84,12 @@ async def configure_internal_api(app: FastAPI) -> None:
             agent = await rt.registry.ensure(agent_id)
         except Exception as exc:
             raise HTTPException(status_code=404 if getattr(exc, "status_code", 0) == 404 else 500, detail=str(exc)) from exc
-        return {"agent_id": agent_id, "loaded_agent": agent.id, "loaded": True}
+        return {
+            "agent_id": agent_id,
+            "loaded_agent": agent.id,
+            "loaded": True,
+            "draft_fingerprint": rt.registry.draft_fingerprint(agent_id),
+        }
 
     @app.post("/internal/agents/{agent_id}/load", dependencies=[Depends(require_internal_token)])
     async def load_agent(agent_id: str, request: Request) -> dict[str, Any]:
@@ -114,7 +121,10 @@ async def configure_internal_api(app: FastAPI) -> None:
             raise HTTPException(status_code=500, detail=f"加载失败：{exc}") from exc
         out: dict[str, Any] = {"agent_id": agent_id, "loaded_agent": agent.id}
         if wait_eval:
-            status = await eval_status.get_status_shared(agent_id)
+            fp = rt.registry.draft_fingerprint(agent_id) or ""
+            status = await eval_status.get_status_shared(
+                agent_id, status_key_override=eval_status.status_key(agent_id, fp)
+            )
             out["eval_status"] = status
             if status.get("ready") and "@" in agent_id and not is_draft:
                 from app.services.eval_cache_sync import EvalCacheSyncError, upload_published_cache

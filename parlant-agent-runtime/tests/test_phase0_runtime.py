@@ -273,7 +273,13 @@ async def test_loader_wait_eval_awaits_tasks__AC_MPOD_07() -> None:
         done = True
 
     class _Eval:
-        def evaluate_journeys_now(self, instance_id: str, journeys: list[Any]) -> list[Any]:
+        def evaluate_journeys_now(
+            self,
+            instance_id: str,
+            journeys: list[Any],
+            *,
+            status_key: str | None = None,
+        ) -> list[Any]:
             return [asyncio.create_task(_task())]
 
         def evaluate_guidelines_now(self) -> list[Any]:

@@ -53,8 +53,19 @@ class AgentLoader:
             raise
         # 装配成功后调度后台评估（旅程分叉表 + 指南元数据；见 evaluator）。
         # contextvars 在 create_task 时拷贝：草稿命名空间对后台任务同样生效。
+        status_key = agent_def.id
+        if cache_namespace.startswith("draft:"):
+            parts = cache_namespace.split(":", 2)
+            if len(parts) == 3:
+                from app.services import eval_status
+
+                status_key = eval_status.status_key(agent_def.id, parts[2])
         with eval_cache_namespace(cache_namespace):
-            tasks = list(self._evaluator.evaluate_journeys_now(agent_def.id, list(journey_map.values())))
+            tasks = list(
+                self._evaluator.evaluate_journeys_now(
+                    agent_def.id, list(journey_map.values()), status_key=status_key
+                )
+            )
             tasks.extend(self._evaluator.evaluate_guidelines_now())
             if wait_eval and tasks:
                 # 发布/准备路径：同步等待评估完成（含失败/blocked 状态写入 eval_status），
