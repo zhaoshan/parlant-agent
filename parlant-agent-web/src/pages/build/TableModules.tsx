@@ -4,6 +4,7 @@ import type { BuiltinToolInfo, CannedResponseDef, GlossaryTermDef, RetrieverDef,
 import { toolsApi } from '../../api/client'
 import { useBuild } from '../../store/build'
 import { ChipsInput, F, Select, Switch, TextInput } from './fields'
+import { toolRefLabel, toolRefOptions, type ToolRefOption } from '../../utils/toolRefs'
 
 type Row = { id: string }
 interface Col<T extends Row> {
@@ -15,9 +16,10 @@ interface Col<T extends Row> {
 /** 变量「工具关联」下拉：定义内声明的工具 + 无 + 其它（内置/自定义，转手输）。 */
 const CUSTOM_TOOL = '__custom__'
 
-function VariableToolField({ value, onChange, toolNames }: { value: string; onChange: (v: string | undefined) => void; toolNames: string[] }) {
-  const [custom, setCustom] = useState(() => Boolean(value && !toolNames.includes(value)))
-  const isCustom = custom || (Boolean(value) && !toolNames.includes(value))
+function VariableToolField({ value, onChange, tools }: { value: string; onChange: (v: string | undefined) => void; tools: ToolRefOption[] }) {
+  const known = tools.some((t) => t.value === value)
+  const [custom, setCustom] = useState(() => Boolean(value && !known))
+  const isCustom = custom || (Boolean(value) && !known)
   return (
     <div className="flex flex-col gap-1.5">
       <Select
@@ -29,7 +31,7 @@ function VariableToolField({ value, onChange, toolNames }: { value: string; onCh
         }}
         options={[
           { value: '', label: '（无，仅默认值）' },
-          ...toolNames.map((n) => ({ value: n, label: n })),
+          ...tools,
           { value: CUSTOM_TOOL, label: '其它（内置/自定义）…' },
         ]}
       />
@@ -136,7 +138,7 @@ export function Variables() {
         { key: 'name', header: '名称', render: (v) => <span className="mono font-medium text-[var(--ink)]">{v.name || '—'}</span> },
         { key: 'type', header: '类型', render: (v) => <span>{v.type}</span> },
         { key: 'default', header: '默认值', render: (v) => <span className="max-w-[180px] truncate">{String(v.default_value ?? '')}</span> },
-        { key: 'tool', header: '工具', render: (v) => (v.tool ? <span className="mono text-[12px] text-[var(--success)]">{v.tool}</span> : <span className="text-[var(--muted)]">—</span>) },
+        { key: 'tool', header: '工具', render: (v) => (v.tool ? <span className="mono text-[12px] text-[var(--success)]">{toolRefLabel(v.tool, definition?.tools?.tools)}</span> : <span className="text-[var(--muted)]">—</span>) },
         { key: 'desc', header: '描述', render: (v) => <span className="line-clamp-1 max-w-[220px]">{v.description || ''}</span> },
       ]}
       renderEditor={(v) => {
@@ -168,7 +170,7 @@ export function Variables() {
               <VariableToolField
                 value={v.tool ?? ''}
                 onChange={(x) => set({ tool: x })}
-                toolNames={(definition?.tools?.tools ?? []).map((t) => t.name).filter(Boolean)}
+                tools={toolRefOptions(definition?.tools?.tools)}
               />
             </F>
             <F label="刷新规则 freshness_rules" hint="cron 表达式">

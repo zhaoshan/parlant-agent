@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { GuidelineDef } from '../../api/agentDefinition'
 import { useBuild } from '../../store/build'
 import { F, MultiSelect, Section, Select, Switch, TextInput } from './fields'
+import { toolRefOptions } from '../../utils/toolRefs'
 
 const CRIT: Record<string, string> = { low: '低', medium: '中', high: '高' }
 
@@ -123,7 +124,7 @@ export default function Guidelines() {
               <div className="mt-3">
                 <F label="工具 Tools">
                   <MultiSelect
-                    options={(definition.tools?.tools ?? []).map((t) => ({ value: t.id ?? t.name, label: t.name }))}
+                    options={toolRefOptions(definition.tools?.tools)}
                     value={cur.tools ?? []}
                     onChange={(v) => upsert({ tools: v })}
                   />

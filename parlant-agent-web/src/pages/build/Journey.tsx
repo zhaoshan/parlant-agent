@@ -5,6 +5,7 @@ import { journeyLayoutsApi, type AnchorSide, type EdgeAnchors, type NodePos } fr
 import { useBuild } from '../../store/build'
 import { ChevronDown } from '../../components/Icons'
 import { ChipsInput, F, InfoTip, MultiSelect, Select, Switch, TextInput } from './fields'
+import { toolRefOptions } from '../../utils/toolRefs'
 
 const NODE_COLOR: Record<string, { bg: string; text: string }> = {
   chat: { bg: '#EEF2FF', text: '#4F46E5' },
@@ -103,7 +104,7 @@ export default function Journey() {
   }
 
   const nextStateOptions = states.map((s) => ({ value: s.id, label: s.title }))
-  const toolOptions = (definition.tools?.tools ?? []).map((t) => ({ value: t.id ?? t.name, label: t.name }))
+  const toolOptions = toolRefOptions(definition.tools?.tools)
   const cannedOptions = (definition.canned_responses?.responses ?? []).map((c) => ({ value: c.id, label: c.template.slice(0, 36) }))
   const retrieverOptions = (definition.retrievers?.retrievers ?? []).map((r) => ({
     value: r.id,

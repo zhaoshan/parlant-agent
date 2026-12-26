@@ -2,6 +2,7 @@
 import type { AgentDefinition, GuidelineDef, RelationshipDef } from '../../api/agentDefinition'
 import { useBuild } from '../../store/build'
 import { F, Select, Switch, TextInput, inputCls } from './fields'
+import { toolRefLabel, toolRefOptions } from '../../utils/toolRefs'
 
 /* ---------------- 关系 ---------------- */
 // 与 runtime RelationshipDef（app/models/definition.py）+ loader _resolve_relationship_entity 对齐：
@@ -32,8 +33,7 @@ function refLabel(ref: string, d: AgentDefinition | null | undefined): string {
   if (g) return g.description?.trim() || g.condition?.trim() || ''
   const j = d?.journeys?.journeys.find((x) => x.id === ref)
   if (j) return j.title || ''
-  const t = d?.tools?.tools.find((x) => x.name === ref)
-  return t?.name ?? ''
+  return toolRefLabel(ref, d?.tools?.tools)
 }
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
@@ -55,7 +55,7 @@ function entityGroups(d: AgentDefinition | null | undefined): { label: string; o
     },
     {
       label: 'Tools 工具',
-      options: (d?.tools?.tools ?? []).map((t) => ({ value: t.name, label: t.name })),
+      options: toolRefOptions(d?.tools?.tools),
     },
   ]
 }
