@@ -39,6 +39,7 @@
 | AC-MPOD-23 | WHEN SSE 连接断开（onerror），THE SYSTEM SHALL 主动关闭旧 EventSource 并用最新已消费 offset 重建连接（Simulate / Console / widget frame），避免原生自动重连复用旧 min_offset 重放旧 status/handoff | `parlant-agent-web/src/utils/sse.test.ts::reconnects with latest offset after error__AC_MPOD_23` |
 | AC-MPOD-24 | WHEN runtime worker 完成一轮处理，THE SYSTEM SHALL 把本轮新增 ai_agent 消息（含 preamble/回复，关联该轮 request_id）经 server 内部 ledger 端点幂等落 session_messages，不依赖 SSE 连接/旁路；server 移除 session 级 `_pending_requests` | `parlant-agent-runtime/tests/test_phase3_session.py::test_worker_ledger_push__AC_MPOD_24`、`parlant-agent-server/tests/test_phase4_ledger_multireplica.py::test_ingest_ledger_idempotent__AC_MPOD_24` |
 | AC-MPOD-25 | WHERE server 多副本启动恢复后台任务，THE SYSTEM SHALL 仅回收租约不存在/过期的诊断与仿真任务，租约仍由其它副本持有的任务不标记失败；任务执行期间周期续期、结束释放 | `parlant-agent-server/tests/test_phase4_ledger_multireplica.py::test_recover_only_expired_leases__AC_MPOD_25` |
+| AC-MPOD-26 | WHERE 双 runtime 容器 + Nginx L7 LB + 共享 Redis/Mongo 部署，THE SYSTEM SHALL 发布仅加载目标 pod（不默认全量 fan-out）、另一 pod 收到请求时按需加载并命中共享评估缓存；同会话跨 pod 串行 FIFO、消息 ledger 完整落库；停止任一 runtime pod 后 Nginx 被动故障转移且恢复后可重新分发 | `parlant-agent-runtime/tests/test_phase1_runtime.py::test_registry_ensure_singleflight_and_capacity__AC_MPOD_13`、`parlant-agent-runtime/tests/test_phase2_eval_cache.py::test_shared_cache_pull_and_upload__AC_MPOD_16`、`parlant-agent-runtime/tests/test_phase3_session.py::test_worker_drain_fifo_and_failure_dlq__AC_MPOD_20`、`docs/06-dev-process/15-多pod前置验证记录.md`（双容器 E2E 实录） |
 
 ## 边界/错误/兼容检查点
 

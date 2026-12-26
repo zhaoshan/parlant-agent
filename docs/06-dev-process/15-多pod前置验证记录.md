@@ -137,3 +137,19 @@
 | 草稿放 Redis + 正式放 OSS/MinIO | **可行**（Redis/对象存储均可用，缓存体量小；collection proxy 已验证可行） | 修 `MinioClient` 无代理；加 redis 依赖/配置；实现 collection proxy 与合并锁 |
 | 方式 B：两个 runtime 都在 Docker 网络 + Nginx | **可行**（Docker 网络/Nginx 分发/SSE/被动切换已用探针验证；真实 runtime 需自建镜像/独立 PARLANT_HOME） | 补 runtime Dockerfile；Phase 0/1 后用两个 runtime 容器 + Nginx 跑真实双 pod 验证 |
 | 指南草稿/正式严格分库 | 可做但需传实例上下文；内容寻址共享也可行 | 决定是否严格分库（建议先共享指南评估，旅程按实例后缀分离） |
+
+
+---
+
+## 5. Phase 0~4 完成后的双容器 E2E 实录（2026-12-26）
+
+**拓扑**：`runtime-a` + `runtime-b`（Docker 网络 `parlant-multipod`，各自独立 `PARLANT_HOME` 与缓存目录）+ `runtime-nginx`（`random two least_conn`，`:8000->80`）；server 仍跑宿主机 `:8081`，经 Nginx 访问 runtime，容器经 `host.docker.internal` 访问 server/Mongo/Redis/Qdrant。镜像由 `parlant-agent-runtime/Dockerfile` 构建（`scripts/build_multipod_image.sh`）。
+
+**验证结果**（Agent 含 journey + variable + tool `journey_node_counter`）：
+
+1. **发布不 fan-out**：发布 `agent-e2e-s5-...@1.0.0` 前两 pod 均 `loaded_count=8`；发布后仅 `runtime-a=9`、`runtime-b=8`（请求经 Nginx 落到 a，a 同步评估并上传共享缓存；指针条件切换）。
+2. **任意 pod 按需加载 + 共享缓存**：直接向 `runtime-b` 请求 `ensure` 后 `runtime-b=9`，日志 `on-demand` 加载并 `cache命中预判=True` / 旅程 `用时=0.1s`（未重复调 LLM 评估）。
+3. **跨 pod FIFO 与消息 ledger**：同一会话连续两条客户消息经 Nginx 创建/发送；`runtime-a` 持租约依次处理（Mongo `runtime_session_state.processed_offset=2`，`runtime_session_turns` 两轮 `completed` 且 `pod_id=runtime-a`）；无 SSE 客户端时消息历史仍完整（客户 2 条 + agent 回复/preamble，`request_id` 按轮正确关联）。
+4. **故障转移与恢复**：`docker stop runtime-a` 后 Nginx 健康检查全部落到 `runtime-b`，server `/health` 仍 ok；同会话第三条消息由 `runtime-b` 接管处理（turn `pod_id=runtime-b`，`processed_offset=25`），消息 ledger 完整；`docker start runtime-a` 后其重新加载 9 个实例（命中共享缓存），Nginx 恢复向 a/b 轮询分发。
+
+**注意**：本环境 MinIO 为远端对象存储（`oss-api.cloud-agent.top`），首次快照读取约 12~23s；server 侧对评估缓存快照做了进程内 TTL 缓存（合并即更新），runtime 拉取超时默认 60s。生产对象存储本地/内网时应更快。
