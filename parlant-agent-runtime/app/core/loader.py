@@ -29,7 +29,14 @@ class AgentLoader:
         self._evaluator = AgentEvaluator(server)
         self._unloader = AgentUnloader(server)
 
-    async def load(self, definition: AgentDefinition, *, wait_eval: bool = False) -> p.Agent:
+    async def load(
+        self,
+        definition: AgentDefinition,
+        *,
+        wait_eval: bool = False,
+        cache_namespace: str = "",
+    ) -> p.Agent:
+        _ = cache_namespace  # 阶段2 评估缓存命名空间（草稿 fingerprint 隔离）在此接入
         agent_def = definition.agent
         # 幂等清理：**无条件**先卸载再重建——不能只在本进程 find_agent 命中时才清：
         # variable_store 已外置 Mongo（持久化）而 AgentStore 瞬态，runtime 重启后

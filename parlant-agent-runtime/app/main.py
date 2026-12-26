@@ -36,6 +36,7 @@ from app.patches.do_generate import install_litellm_patches
 from app.patches.eval_model_split import install_eval_model_split
 from app.patches.journey_eval_braces import install_journey_eval_braces_patches
 from app.patches.journey_hash_stable import install_stable_journey_hash
+from app.patches.on_demand_loading import install_on_demand_loading_patch
 from app.patches.plugin_client_proxy import install_plugin_client_no_proxy
 from app.patches.span_enrichment import install_span_enrichment
 from app.patches.tool_call_span import install_tool_call_span
@@ -62,6 +63,7 @@ def install_runtime_patches(tool_result_max_payload_kb: int = 512) -> None:
     install_tool_call_span()          # 工具调用 Langfuse observation（type=tool，input/output）
     install_tool_payload_limit(tool_result_max_payload_kb)  # 工具结果回传上限（16KB -> 可配，适配技能 JSON 256KB）
     install_span_enrichment()         # 引擎容器 span 的 input/output 补充（prep_iteration/matcher/tool_caller/message_generation/response_analysis）
+    install_on_demand_loading_patch()  # 任意 pod 会话/处理前按需加载版本实例
 
 
 async def _load_published_agents() -> list[str]:
@@ -111,8 +113,18 @@ async def _load_published_agents() -> list[str]:
         print("ℹ️ 暂无 published 定义可加载（不降级示例；生产需等待 server/发布）")
         return loaded
 
+    if not settings.runtime_preload_published:
+        print("ℹ️ RUNTIME_PRELOAD_PUBLISHED=false：跳过启动预热（首次请求按需加载）")
+        return loaded
+
     for doc in published:
-        definition = parse_definition(doc["definition"])
+        data = dict(doc["definition"])
+        logical_id = str(doc.get("agent_id") or data.get("agent", {}).get("id") or "")
+        version = str(doc.get("version") or data.get("agent", {}).get("version") or "")
+        instance_id = str(doc.get("instance_id") or (f"{logical_id}@{version}" if logical_id and version else logical_id))
+        if instance_id:
+            data = {**data, "agent": {**data.get("agent", {}), "id": instance_id, "version": version or data.get("agent", {}).get("version")}}
+        definition = parse_definition(data)
         agent = await rt.registry.load(definition)
         loaded.append(agent.id)
     return loaded

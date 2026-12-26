@@ -16,6 +16,7 @@ dependencies = [
     "motor>=3.5",          # MongoDB async driver（阶段2 定义层/文档库）
     "qdrant-client>=1.11", # 向量库接入（阶段2 检索器）
     "opentelemetry-instrumentation-fastapi>=0.58b0", # /internal/* 端点追踪（对齐 parlant 的 otel 1.37/0.58b0）
+    "redis>=5.0",
 ]
 
 [build-system]

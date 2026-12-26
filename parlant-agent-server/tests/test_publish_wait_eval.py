@@ -44,6 +44,24 @@ class FakeRepo:
         self.deleted.append((agent_id, version))
         return self.docs.pop((agent_id, version), None) is not None
 
+    def _published_version(self, agent_id: str) -> str | None:
+        doc = next(
+            (d for (aid, _v), d in self.docs.items() if aid == agent_id and d.get("status") == STATUS_PUBLISHED),
+            None,
+        )
+        return doc.get("version") if doc else None
+
+    async def switch_published_pointer(
+        self, agent_id: str, expected_version: str | None, target_version: str
+    ) -> bool:
+        if self._published_version(agent_id) != expected_version:
+            return False
+        for (aid, _v), d in self.docs.items():
+            if aid == agent_id and d.get("status") == STATUS_PUBLISHED:
+                d["status"] = "archived"
+        self.docs[(agent_id, target_version)]["status"] = STATUS_PUBLISHED
+        return True
+
 
 class FakeRuntime:
     def __init__(self, *, ready: bool) -> None:
@@ -77,7 +95,7 @@ async def test_publish_requires_ready_eval__AC_MPOD_08() -> None:
     with pytest.raises(PublishError) as exc:
         await svc.publish("a1")
     assert "jny_1" in exc.value.detail
-    assert bad_rt.calls == [("a1", True)]
+    assert bad_rt.calls == [("a1@1.0.0", True)]
     assert repo.saved == []
     assert repo.statuses == []
     assert ("a1", "draft") in repo.docs
@@ -87,6 +105,7 @@ async def test_publish_requires_ready_eval__AC_MPOD_08() -> None:
     svc2 = AgentDefinitionService(repo, good_rt)  # type: ignore[arg-type]
     out = await svc2.publish("a1")
     assert out["version"] == "1.0.0"
-    assert good_rt.calls == [("a1", True)]
+    assert good_rt.calls == [("a1@1.0.0", True)]
     assert repo.saved and repo.saved[-1] == ("a1", "1.0.0")
     assert ("a1", "draft") in repo.deleted
+    assert out["instance_id"] == "a1@1.0.0"

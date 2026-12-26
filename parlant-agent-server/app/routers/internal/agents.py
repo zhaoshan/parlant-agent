@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_settings
+from app.services.instance_ids import DRAFT_VERSION, instance_id_for, parse_instance_id
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
@@ -38,7 +39,49 @@ async def list_published_agents(request: Request) -> dict[str, Any]:
     docs = await request.app.state.agent_repository.list_published()
     return {
         "agents": [
-            {"agent_id": d["agent_id"], "version": d["version"], "definition": d["definition"]}
+            {
+                "agent_id": d["agent_id"],
+                "version": d["version"],
+                "instance_id": instance_id_for(d["agent_id"], d["version"]),
+                "definition": d["definition"],
+            }
             for d in docs
         ]
+    }
+
+
+@router.get("/agent-instances/{instance_id}/definition", dependencies=[Depends(require_internal_token)])
+async def get_instance_definition(instance_id: str, request: Request) -> dict[str, Any]:
+    """runtime 按需加载/草稿试跑：按实例 id 返回版本定义（逻辑 agent.id 保留在定义内）。
+
+    - `{agent_id}@{version}`：取该版本（archived 也可，旧会话续聊需要）；`@draft` 取草稿槽；
+    - 裸 `{agent_id}`：旧会话兼容，解析当前 published 指针；
+    - 不存在返回 404（不在这里触发任何加载/评估）。
+    """
+    repo = request.app.state.agent_repository
+    logical_id, version = parse_instance_id(instance_id)
+    doc: dict[str, Any] | None = None
+    resolved_version = version
+    if version == DRAFT_VERSION:
+        doc = await repo.get(logical_id, DRAFT_VERSION)
+        if doc is None:
+            # 兼容历史遗留的 draft 状态版本
+            for v in await repo.list_versions(logical_id):
+                if v.get("status") == "draft":
+                    doc = await repo.get(logical_id, v["version"])
+                    resolved_version = v["version"]
+                    break
+    elif version is not None:
+        doc = await repo.get(logical_id, version)
+    else:
+        doc = await repo.get_published(logical_id)
+        resolved_version = doc.get("version") if doc else None
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"实例定义不存在：{instance_id}")
+    return {
+        "instance_id": instance_id,
+        "agent_id": logical_id,
+        "version": resolved_version,
+        "status": doc.get("status"),
+        "definition": doc["definition"],
     }

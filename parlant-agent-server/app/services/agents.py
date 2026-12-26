@@ -10,16 +10,24 @@
 
 from __future__ import annotations
 
-from typing import Any
+import logging
+import time
+from typing import Any, ClassVar
 
 import httpx
 
 from app.boundary import RuntimeClient
+from app.config import get_settings
 from app.repository import (
+    STATUS_ARCHIVED,
     STATUS_DRAFT,
     STATUS_PUBLISHED,
     AgentDefinitionRepository,
 )
+from app.services.instance_ids import instance_id_for, versioned_definition
+from app.services.publish_lock import PublishLock, PublishLockError
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_VERSION = "1.0.0"
 
@@ -34,9 +42,16 @@ class PublishError(Exception):
 
 
 class AgentDefinitionService:
-    def __init__(self, agent_repo: AgentDefinitionRepository, runtime_client: RuntimeClient) -> None:
+    def __init__(
+        self,
+        agent_repo: AgentDefinitionRepository,
+        runtime_client: RuntimeClient,
+        *,
+        publish_lock: PublishLock | None = None,
+    ) -> None:
         self._repo = agent_repo
         self._runtime = runtime_client
+        self._publish_lock = publish_lock or PublishLock()
 
     # ------------------------------------------------------------ 校验（轻量）
     @staticmethod
@@ -50,7 +65,7 @@ class AgentDefinitionService:
     # 定义层提供、进引擎**全局**存储的实体 id（多 Agent 必须全局唯一；@draft 实例虽由
     # loader 加后缀隔离，published 无后缀直接进全局存储）。variable/glossary/canned
     # 的 id 由 SDK 随机生成、tool 按名注册（同名视为复用），均不在此预检范围。
-    _ID_KIND_LABELS: dict[str, str] = {
+    _ID_KIND_LABELS: ClassVar[dict[str, str]] = {
         "journey": "journey id (jny_*)",
         "state": "state id (sta_*)",
         "guideline": "guideline id (gdl_*)",
@@ -130,17 +145,14 @@ class AgentDefinitionService:
                                      status=STATUS_DRAFT)
 
     # ------------------------------------------------------------ 读
-    async def _loaded_ids(self) -> set[str]:
-        """runtime 已加载的 agent id 集合；runtime 不可达时降级为空集（不阻断列表查询）。"""
-        try:
-            return {a["agent_id"] for a in (await self._runtime.list_loaded()).get("agents", [])}
-        except Exception:  # noqa: BLE001 - httpx 连接错/5xx（runtime 未起/半死）均降级
-            return set()
-
     async def list_agents(self) -> list[dict[str, Any]]:
+        """列表：`loaded` 表示“存在 published 版本、可由任意 pod 按需加载服务”。
+
+        多 pod/Service DNS 下不再查询 runtime `list_loaded`（仅单 pod 诊断，LB 下会误判）；
+        `list_loaded` 也不再参与任何加载/卸载/覆盖决策。
+        """
         infos = await self._repo.list_agents()
-        loaded = await self._loaded_ids()
-        return [{**info, "loaded": info["agent_id"] in loaded} for info in infos]
+        return [{**info, "loaded": bool(info.get("published_version"))} for info in infos]
 
     async def get(self, agent_id: str, version: str | None = None) -> dict[str, Any] | None:
         """取定义详情；`version` 指定时取该版本（版本对比/diff 用），缺省取 published（无则最新）。"""
@@ -151,13 +163,12 @@ class AgentDefinitionService:
         )
         if not doc:
             return None
-        loaded = await self._loaded_ids()
         d = doc["definition"]
         return {
             "agent_id": agent_id,
             "version": doc["version"],
             "status": doc["status"],
-            "loaded": agent_id in loaded,
+            "loaded": doc.get("status") == STATUS_PUBLISHED,
             "summary": {
                 "guidelines": len(d.get("guidelines", {}).get("guidelines", [])),
                 "journeys": len(d.get("journeys", {}).get("journeys", [])),
@@ -177,11 +188,19 @@ class AgentDefinitionService:
 
     # ------------------------------------------------------------ 发布 / 回滚 / 停用
     async def publish(self, agent_id: str, version: str | None = None) -> dict[str, Any]:
-        """发布当前草稿：目标版本号由 server 决定（缺省=从已发布版本 patch+1），校验唯一。
+        """发布当前草稿：发布锁 + 版本化实例 load(wait_eval) + 条件切 published 指针。
 
-        流程：取 draft 槽草稿 → 定目标版本 → 推 runtime 热加载（published 用裸 id）→
-        落库 target=published（旧 published 置 archived）→ 清空草稿槽。
+        流程：获取按 agent 的发布锁 → 取 draft 槽 → 定目标版本 → 推
+        `{agent_id}@{target}` 到 runtime（任意 pod，Service DNS）同步等待评估 →
+        条件更新 Mongo published 指针（失败 409 不切指针）→ 清空草稿槽。
         """
+        try:
+            async with self._publish_lock.hold(agent_id):
+                return await self._publish_locked(agent_id, version)
+        except PublishLockError as exc:
+            raise PublishError(exc.status_code, exc.detail) from exc
+
+    async def _publish_locked(self, agent_id: str, version: str | None) -> dict[str, Any]:
         doc = await self._repo.get(agent_id, self.DRAFT_VERSION)
         if not doc:
             doc = await self._latest_draft(agent_id)  # 兼容：迁移前残留在其它版本号的草稿
@@ -195,36 +214,54 @@ class AgentDefinitionService:
         else:
             published = await self._repo.get_published(agent_id)
             target = self._next_version((published or {}).get("version"))
+        expected_version = (await self._repo.get_published(agent_id) or {}).get("version")
+        target_existed = await self._repo.get(agent_id, target) is not None
 
-        # 构造发布定义（agent.version = 目标正式版本）
         definition = dict(doc["definition"])
         definition.setdefault("agent", {})["version"] = target
+        instance_id = instance_id_for(agent_id, target)
+        runtime_def = versioned_definition(definition, agent_id, target)
 
-        # 推送 runtime 热加载并同步等待评估（成功且评估就绪才落 published）
-        try:
-            resp = await self._runtime.load_agent(agent_id, definition, wait_eval=True)
-        except httpx.HTTPStatusError as exc:
-            detail = exc.response.text[:400] if exc.response is not None else str(exc)
-            raise PublishError(exc.response.status_code if exc.response else 500, detail) from exc
-        except httpx.HTTPError as exc:
-            raise PublishError(500, f"runtime 不可达：{exc}") from exc
-        self._assert_eval_ready(resp)
-
-        # 落库：target 置 published（set_status 会把其它 published 置 archived）
-        await self._repo.save(agent_id, definition, target, created_by="api", status=STATUS_PUBLISHED)
-        await self._repo.set_status(agent_id, target, STATUS_PUBLISHED)
-        # 发布后清空草稿槽
+        resp = await self._load_ready(agent_id, instance_id, runtime_def)
+        await self._repo.save(
+            agent_id, definition, target, created_by="api", status=STATUS_ARCHIVED
+        )
+        switched = await self._repo.switch_published_pointer(agent_id, expected_version, target)
+        if not switched:
+            if not target_existed:
+                await self._repo.delete_version(agent_id, target)
+            raise PublishError(409, f"Agent '{agent_id}' 发布指针已被并发更新，请重试")
         await self._repo.delete_version(agent_id, self.DRAFT_VERSION)
-        return {"agent_id": agent_id, "version": target, "loaded_agent": resp["loaded_agent"]}
+        return {
+            "agent_id": agent_id,
+            "version": target,
+            "instance_id": instance_id,
+            "loaded_agent": resp["loaded_agent"],
+        }
 
     async def rollback(self, agent_id: str, version: str) -> dict[str, Any]:
-        """回滚到历史版本：推 runtime + 置 published；回滚后清空草稿槽（避免草稿残留）。"""
-        doc = await self._repo.get(agent_id, version)
-        if not doc:
-            raise PublishError(404, f"agent '{agent_id}' 版本 '{version}' 不存在")
-        result = await self._push_and_mark(agent_id, doc)
-        await self._repo.delete_version(agent_id, self.DRAFT_VERSION)
-        return result
+        """回滚到历史版本：发布锁 + 版本化实例 load(wait_eval) + 条件切指针。"""
+        try:
+            async with self._publish_lock.hold(agent_id):
+                doc = await self._repo.get(agent_id, version)
+                if not doc:
+                    raise PublishError(404, f"agent '{agent_id}' 版本 '{version}' 不存在")
+                expected_version = (await self._repo.get_published(agent_id) or {}).get("version")
+                instance_id = instance_id_for(agent_id, version)
+                runtime_def = versioned_definition(doc["definition"], agent_id, version)
+                resp = await self._load_ready(agent_id, instance_id, runtime_def)
+                switched = await self._repo.switch_published_pointer(agent_id, expected_version, version)
+                if not switched:
+                    raise PublishError(409, f"Agent '{agent_id}' 发布指针已被并发更新，请重试")
+                await self._repo.delete_version(agent_id, self.DRAFT_VERSION)
+                return {
+                    "agent_id": agent_id,
+                    "version": version,
+                    "instance_id": instance_id,
+                    "loaded_agent": resp["loaded_agent"],
+                }
+        except PublishLockError as exc:
+            raise PublishError(exc.status_code, exc.detail) from exc
 
     async def unload(self, agent_id: str) -> bool:
         resp = await self._runtime.unload_agent(agent_id)
@@ -250,11 +287,8 @@ class AgentDefinitionService:
 
         定义**保留在 Mongo、可恢复**，只是从列表/查询中隐藏；服务端 `strict` 创建视其为不存在。
         """
-        try:
-            await self._runtime.unload_agent(agent_id)
-        except httpx.HTTPStatusError as exc:
-            if exc.response is None or exc.response.status_code != 404:
-                raise
+        # 多 pod 下不再随机调某个 pod unload（可能卸载到其它副本/误伤）；按需加载实例
+        # 由 LRU/显式控制面处理，逻辑删除只隐藏定义层。
         matched = await self._repo.soft_delete_agent(agent_id)
         return {"agent_id": agent_id, "deleted": True, "soft": True, "versions_marked": matched}
 
@@ -292,19 +326,30 @@ class AgentDefinitionService:
             detail = "；".join(parts) or str(status.get("detail") or "评估未就绪")
             raise PublishError(422, f"评估未通过/被阻止：{detail}")
 
-    async def _push_and_mark(self, agent_id: str, doc: dict[str, Any]) -> dict[str, Any]:
-        """推送给 runtime 热加载；成功且评估就绪后才置 published。"""
+    async def _load_ready(
+        self, agent_id: str, instance_id: str, definition: dict[str, Any]
+    ) -> dict[str, Any]:
+        """推送到任意 runtime pod 同步等待评估，校验 ready 并记录 eval_wait_ms。"""
+        started = time.monotonic()
         try:
-            resp = await self._runtime.load_agent(agent_id, doc["definition"], wait_eval=True)
+            resp = await self._runtime.load_agent(instance_id, definition, wait_eval=True)
         except httpx.HTTPStatusError as exc:
             detail = exc.response.text[:400] if exc.response is not None else str(exc)
             raise PublishError(exc.response.status_code if exc.response else 500, detail) from exc
         except httpx.HTTPError as exc:
             raise PublishError(500, f"runtime 不可达：{exc}") from exc
+        elapsed = time.monotonic() - started
+        settings = get_settings()
+        warn_after = float(getattr(settings, "publish_eval_warn_seconds", 60.0) or 60.0)
+        if elapsed > warn_after:
+            logger.warning(
+                "[publish] 评估等待耗时较长 agent=%s instance=%s eval_wait_ms=%.0f",
+                agent_id,
+                instance_id,
+                elapsed * 1000,
+            )
         self._assert_eval_ready(resp)
-
-        await self._repo.set_status(agent_id, doc["version"], STATUS_PUBLISHED)
-        return {"agent_id": agent_id, "version": doc["version"], "loaded_agent": resp["loaded_agent"]}
+        return resp
 
     async def _resolve(self, agent_id: str, version: str | None) -> dict[str, Any] | None:
         if version:

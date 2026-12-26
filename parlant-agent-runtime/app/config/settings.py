@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     pod_id: str = Field(default="", validation_alias=AliasChoices("RUNTIME_POD_ID", "POD_ID"))
     # 生产禁用示例定义降级：仅显式开启且 server 不可达时才加载本地示例
     runtime_allow_sample_fallback: bool = False
+    # 启动时预热当前 published 版本实例（可关；按需加载保证正确性）
+    runtime_preload_published: bool = True
+    # 按需加载：向 server 拉取实例定义的超时与单 pod 实例数硬上限（Phase 1）
+    runtime_fetch_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    runtime_max_loaded_instances: int = Field(default=100, ge=1, le=2000)
 
     # 基础设施；必需：.env 的 MONGO_URI / QDRANT_URL
     mongo_uri: str

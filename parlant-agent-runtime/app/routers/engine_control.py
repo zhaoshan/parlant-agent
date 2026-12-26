@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.models import parse_definition
 from app.services import eval_status, get_runtime
 from app.services.runtime_health import build_health_payload
+from app.services.variable_overrides import apply_variable_overrides
 
 
 def _pkg_version(name: str) -> str:
@@ -73,6 +74,16 @@ async def configure_internal_api(app: FastAPI) -> None:
         """
         return eval_status.get_status(agent_id)
 
+    @app.post("/internal/agents/{agent_id}/ensure", dependencies=[Depends(require_internal_token)])
+    async def ensure_agent(agent_id: str) -> dict[str, Any]:
+        """按需确保实例已在本 pod 加载（本地缺失则从 server 拉定义单飞加载）。"""
+        rt = get_runtime()
+        try:
+            agent = await rt.registry.ensure(agent_id)
+        except Exception as exc:
+            raise HTTPException(status_code=404 if getattr(exc, "status_code", 0) == 404 else 500, detail=str(exc)) from exc
+        return {"agent_id": agent_id, "loaded_agent": agent.id, "loaded": True}
+
     @app.post("/internal/agents/{agent_id}/load", dependencies=[Depends(require_internal_token)])
     async def load_agent(agent_id: str, request: Request) -> dict[str, Any]:
         """接收完整定义 JSON，热加载进引擎（幂等：已存在则先卸载再重建）。
@@ -121,9 +132,6 @@ async def configure_internal_api(app: FastAPI) -> None:
         引擎 `update_value` 按 (variable_id, key) **upsert**，变量名未找到只记 missing 不报错。
         """
         rt = get_runtime()
-        agent = rt.registry.get(agent_id)
-        if not agent:
-            raise HTTPException(status_code=404, detail=f"agent '{agent_id}' 未加载")
         payload = await request.json()
         customer_id = str(payload.get("customer_id") or "")
         if not customer_id:
@@ -133,17 +141,13 @@ async def configure_internal_api(app: FastAPI) -> None:
             raise HTTPException(status_code=422, detail="variables 必须是 {name: value} 对象")
 
         store = rt.server.container[ContextVariableStore]
-        by_name = {v.name: v for v in await agent.list_variables()}
-        applied: dict[str, str] = {}
-        missing: list[str] = []
-        for name, value in variables.items():
-            var = by_name.get(str(name))
-            if var is None:
-                missing.append(str(name))
-                continue
-            await store.update_value(variable_id=var.id, key=customer_id, data=value)
-            applied[str(name)] = var.id
-        return {"agent_id": agent_id, "customer_id": customer_id, "applied": applied, "missing": missing}
+        return await apply_variable_overrides(
+            store,
+            agent_id,
+            customer_id,
+            variables,
+            ensure=rt.registry.ensure,
+        )
 
     @app.get("/internal/health", dependencies=[Depends(require_internal_token)])
     async def internal_health() -> dict[str, Any]:

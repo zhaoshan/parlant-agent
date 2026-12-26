@@ -13,10 +13,11 @@ collection 文档结构：
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from motor.motor_asyncio import AsyncIOMotorCollection
+from pymongo.errors import DuplicateKeyError
 
 from app.databases import MongoConnection
 
@@ -25,6 +26,7 @@ STATUS_PUBLISHED = "published"
 STATUS_ARCHIVED = "archived"
 
 _COLLECTION = "agent_definitions"
+_POINTER_COLLECTION = "agent_published_pointers"
 
 # 逻辑删除墓碑：所有对外读过滤器。deleted_at 为 null 或缺失都视为未删除（Mongo 语义）。
 _NOT_DELETED = {"deleted_at": None}
@@ -33,10 +35,38 @@ _NOT_DELETED = {"deleted_at": None}
 class AgentDefinitionRepository:
     def __init__(self, mongo: MongoConnection) -> None:
         self._col: AsyncIOMotorCollection = mongo.database[_COLLECTION]
+        self._pointers: AsyncIOMotorCollection = mongo.database[_POINTER_COLLECTION]
 
     async def ensure_indexes(self) -> None:
         await self._col.create_index([("agent_id", 1), ("version", 1)], unique=True)
         await self._col.create_index([("agent_id", 1), ("status", 1)])
+        await self._pointers.create_index([("agent_id", 1)], unique=True)
+
+    async def ensure_published_pointers(self) -> int:
+        """幂等迁移：为存量 `status=published` 但无指针文档的 Agent 补 published 指针。"""
+        created = 0
+        cursor = self._col.find({"status": STATUS_PUBLISHED, **_NOT_DELETED})
+        async for doc in cursor:
+            agent_id = doc.get("agent_id")
+            version = doc.get("version")
+            if not agent_id or not version:
+                continue
+            try:
+                await self._pointers.update_one(
+                    {"agent_id": agent_id},
+                    {
+                        "$setOnInsert": {
+                            "agent_id": agent_id,
+                            "published_version": version,
+                            "updated_at": datetime.now(UTC),
+                        }
+                    },
+                    upsert=True,
+                )
+                created += 1
+            except DuplicateKeyError:
+                continue
+        return created
 
     # ------------------------------------------------------------ 写
     async def save(
@@ -48,7 +78,7 @@ class AgentDefinitionRepository:
         status: str = STATUS_DRAFT,
     ) -> dict[str, Any]:
         """保存（覆盖同版本）一个定义版本；同时清除逻辑删除墓碑（覆盖即视为恢复/重建）。"""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         await self._col.update_one(
             {"agent_id": agent_id, "version": version},
             {
@@ -69,12 +99,12 @@ class AgentDefinitionRepository:
         """切换版本状态；发布时把同 agent 其它 published 置 archived。"""
         res = await self._col.update_one(
             {"agent_id": agent_id, "version": version},
-            {"$set": {"status": status, "updated_at": datetime.now(timezone.utc)}},
+            {"$set": {"status": status, "updated_at": datetime.now(UTC)}},
         )
         if status == STATUS_PUBLISHED:
             await self._col.update_many(
                 {"agent_id": agent_id, "version": {"$ne": version}, "status": STATUS_PUBLISHED},
-                {"$set": {"status": STATUS_ARCHIVED, "updated_at": datetime.now(timezone.utc)}},
+                {"$set": {"status": STATUS_ARCHIVED, "updated_at": datetime.now(UTC)}},
             )
         return res.matched_count > 0
 
@@ -107,7 +137,7 @@ class AgentDefinitionRepository:
         """逻辑删除一个 agent：给全部版本文档打 `deleted_at` 墓碑，定义保留在库、可恢复。"""
         res = await self._col.update_many(
             {"agent_id": agent_id},
-            {"$set": {"deleted_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}},
+            {"$set": {"deleted_at": datetime.now(UTC), "updated_at": datetime.now(UTC)}},
         )
         return res.matched_count
 
@@ -116,11 +146,103 @@ class AgentDefinitionRepository:
         query = {"agent_id": agent_id, **_NOT_DELETED}
         return await self._col.count_documents(query, limit=1) > 0
 
+    # ------------------------------------------------------------ 发布指针（多 pod 条件切换）
+    async def get_published_version(self, agent_id: str) -> str | None:
+        """读 published 指针；无指针文档时回退到 status=published 文档（兼容旧数据）。"""
+        ptr = await self._pointers.find_one({"agent_id": agent_id})
+        if ptr:
+            return ptr.get("published_version")
+        doc = await self._col.find_one(
+            {"agent_id": agent_id, "status": STATUS_PUBLISHED, **_NOT_DELETED},
+            sort=[("updated_at", -1)],
+        )
+        return doc.get("version") if doc else None
+
+    async def switch_published_pointer(
+        self,
+        agent_id: str,
+        expected_version: str | None,
+        target_version: str,
+    ) -> bool:
+        """条件更新 published 指针（CAS）：仅当当前指针等于 expected_version 时才切到 target。
+
+        成功时同步维护 definitions.status（target=published、其它 archived），保持旧 UI/查询兼容。
+        返回 False 表示并发冲突（调用方应 409，不覆盖）。
+        """
+        now = datetime.now(UTC)
+        if expected_version is None:
+            pointer_filter: dict[str, Any] = {
+                "agent_id": agent_id,
+                "$or": [
+                    {"published_version": None},
+                    {"published_version": {"$exists": False}},
+                ],
+            }
+        else:
+            pointer_filter = {"agent_id": agent_id, "published_version": expected_version}
+
+        res = await self._pointers.update_one(
+            pointer_filter,
+            {"$set": {"agent_id": agent_id, "published_version": target_version, "updated_at": now}},
+        )
+        switched = res.matched_count == 1
+        if not switched and expected_version is None:
+            try:
+                await self._pointers.insert_one(
+                    {"agent_id": agent_id, "published_version": target_version, "updated_at": now}
+                )
+                switched = True
+            except DuplicateKeyError:
+                switched = False
+        if not switched and expected_version is not None:
+            # 旧数据兼容：无指针文档（仅 status=published），首次切换时按状态文档校验后补建
+            has_pointer = await self._pointers.find_one({"agent_id": agent_id})
+            if has_pointer is None:
+                current = await self._col.find_one(
+                    {"agent_id": agent_id, "status": STATUS_PUBLISHED, **_NOT_DELETED}
+                )
+                if current and current.get("version") == expected_version:
+                    try:
+                        await self._pointers.insert_one(
+                            {
+                                "agent_id": agent_id,
+                                "published_version": target_version,
+                                "updated_at": now,
+                            }
+                        )
+                        switched = True
+                    except DuplicateKeyError:
+                        switched = False
+        if not switched:
+            return False
+
+        await self._col.update_one(
+            {"agent_id": agent_id, "version": target_version},
+            {"$set": {"status": STATUS_PUBLISHED, "updated_at": now}},
+        )
+        await self._col.update_many(
+            {
+                "agent_id": agent_id,
+                "version": {"$ne": target_version},
+                "status": STATUS_PUBLISHED,
+            },
+            {"$set": {"status": STATUS_ARCHIVED, "updated_at": now}},
+        )
+        return True
+
     # ------------------------------------------------------------ 读
     async def get(self, agent_id: str, version: str) -> dict[str, Any] | None:
         return await self._col.find_one({"agent_id": agent_id, "version": version, **_NOT_DELETED})
 
     async def get_published(self, agent_id: str) -> dict[str, Any] | None:
+        version = await self.get_published_version(agent_id)
+        if version:
+            doc = await self._col.find_one(
+                {"agent_id": agent_id, "version": version, **_NOT_DELETED}
+            )
+            if doc:
+                return doc
+        # 指针损坏/文档缺失兜底：退回 status=published
         return await self._col.find_one(
             {"agent_id": agent_id, "status": STATUS_PUBLISHED, **_NOT_DELETED}, sort=[("updated_at", -1)]
         )

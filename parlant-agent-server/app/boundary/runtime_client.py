@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -34,10 +35,12 @@ class RuntimeClient:
         timeout: float = 30.0,
         *,
         internal_token: str = "",
+        load_timeout: float = 120.0,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
         self._token = internal_token
+        self._load_timeout = load_timeout
 
     def _client(self, timeout: float | None = None, *, no_timeout: bool = False) -> httpx.AsyncClient:
         """构造 httpx 客户端：trust_env=False 直连（服务间 127.0.0.1 不可被系统代理劫持），
@@ -80,7 +83,9 @@ class RuntimeClient:
         ready=False 时 journeys 里的 pending/failed/blocked 即拦截原因。
         """
         async with self._client() as client:
-            resp = await client.get(f"{self._base}/internal/agents/{agent_id}/eval-status")
+            resp = await client.get(
+                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/eval-status"
+            )
             resp.raise_for_status()
             return resp.json()
 
@@ -98,8 +103,8 @@ class RuntimeClient:
             resp.raise_for_status()
             return resp.json()
 
-    # 加载（含旅程评估）可能跑数分钟：评估是多次 LLM 调用（草稿/新版本首次缓存未命中）。
-    LOAD_TIMEOUT = 600.0
+    # 加载（含旅程评估）同步等待预算：按方案 ~120s（配置化，超时失败不切指针、可重试）。
+    LOAD_TIMEOUT = 120.0
 
     async def load_agent(
         self,
@@ -109,10 +114,19 @@ class RuntimeClient:
         wait_eval: bool = False,
     ) -> dict[str, Any]:
         """把完整定义热加载进引擎（幂等）；wait_eval=True 等待评估并返回 eval_status。"""
-        async with self._client(timeout=self.LOAD_TIMEOUT) as client:
+        async with self._client(timeout=self._load_timeout or self.LOAD_TIMEOUT) as client:
             resp = await client.post(
-                f"{self._base}/internal/agents/{agent_id}/load",
+                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/load",
                 json={"definition": definition, "wait_eval": wait_eval},
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def ensure_agent(self, instance_id: str) -> dict[str, Any]:
+        """要求任意 runtime pod 按需确保实例已加载（本地缺失则从 server 拉定义）。"""
+        async with self._client() as client:
+            resp = await client.post(
+                f"{self._base}/internal/agents/{quote(instance_id, safe='@')}/ensure"
             )
             resp.raise_for_status()
             return resp.json()
@@ -120,7 +134,9 @@ class RuntimeClient:
     async def unload_agent(self, agent_id: str) -> dict[str, Any]:
         """卸载引擎实体。"""
         async with self._client() as client:
-            resp = await client.post(f"{self._base}/internal/agents/{agent_id}/unload")
+            resp = await client.post(
+                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/unload"
+            )
             resp.raise_for_status()
             return resp.json()
 
@@ -137,7 +153,7 @@ class RuntimeClient:
         """
         async with self._client() as client:
             resp = await client.post(
-                f"{self._base}/internal/agents/{agent_id}/variables/override",
+                f"{self._base}/internal/agents/{quote(agent_id, safe='@')}/variables/override",
                 json={"customer_id": customer_id, "variables": variables},
             )
             resp.raise_for_status()

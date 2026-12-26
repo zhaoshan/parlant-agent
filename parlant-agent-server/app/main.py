@@ -90,6 +90,7 @@ from app.services import (
     SkillService,
 )
 from app.services.platform_settings import PlatformSettingsService
+from app.services.publish_lock import build_publish_lock
 from app.services.trace_artifacts import TraceArtifactService
 
 
@@ -104,6 +105,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 仓储层：注入连接句柄，建索引/表
     agent_repo = AgentDefinitionRepository(mongo)
     await agent_repo.ensure_indexes()
+    await agent_repo.ensure_published_pointers()
     session_repo = UserSessionRepository(mysql)
     await session_repo.ensure_schema()
     message_repo = SessionMessageRepository(mysql)
@@ -130,13 +132,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.runtime_base_url,
         timeout=settings.runtime_timeout,
         internal_token=settings.internal_token,  # doc09 §4.4：服务间信任，双向同值
+        load_timeout=settings.runtime_load_timeout,
     )
     langfuse_client = LangfuseClient(
         settings.langfuse_base_url,
         settings.langfuse_public_key,
         settings.langfuse_secret_key,
     )
-    agent_service = AgentDefinitionService(agent_repo, runtime_client)
+    publish_lock = build_publish_lock()
+    agent_service = AgentDefinitionService(agent_repo, runtime_client, publish_lock=publish_lock)
     session_service = SessionService(
         runtime_client, session_repo, message_repo=message_repo, agent_repo=agent_repo
     )
@@ -188,6 +192,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.journey_layout_repository = layout_repo
     app.state.widget_deployment_repository = widget_repo
     app.state.runtime_client = runtime_client
+    app.state.publish_lock = publish_lock
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
@@ -218,6 +223,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.sim_run_repository = sim_run_repo
     app.state.simulation_service = simulation_service
     yield
+    await publish_lock.close()
     await mongo.close()
     await mysql.close()
 

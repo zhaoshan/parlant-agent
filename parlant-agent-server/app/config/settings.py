@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # 下游：parlant-agent-runtime（Parlant REST，仅内网）
     runtime_base_url: str = "http://127.0.0.1:8000"
     runtime_timeout: float = 30.0
+    # 发布/按需加载同步等待评估的超时预算（设计 ~120s；超过 warn 阈值打告警日志）
+    runtime_load_timeout: float = 120.0
+    publish_eval_warn_seconds: float = 60.0
+
+    # Redis 协调层（多副本发布锁等；未配置时退回进程内锁，仅单副本安全）
+    redis_url: str = ""
+    publish_lock_ttl_seconds: float = 180.0
 
     # 定义层（本服务独占写）；必需：.env 的 MONGO_URI
     mongo_uri: str
