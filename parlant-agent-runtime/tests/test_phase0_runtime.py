@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess  # nosec B404 - 固定解释器导入回归测试
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -25,6 +29,8 @@ from app.patches.deterministic_variables import install_deterministic_variable_i
 from app.services import eval_status
 from app.services.builtin_tools import resolve_tool
 from app.services.http_tools import register_remote_tools
+from app.services.runtime_health import build_health_payload
+from app.utils.startup_policy import should_load_sample_fallback
 
 # 保存安装 patch 前的原始创建函数，供“存量随机 id 变量”夹具使用
 _ORIGINAL_CREATE_VARIABLE = ContextVariableDocumentStore.create_variable
@@ -289,3 +295,39 @@ async def test_loader_wait_eval_awaits_tasks__AC_MPOD_07() -> None:
     definition = parse_definition({"agent": {"id": "a1@1.0.2", "name": "A"}})
     await loader.load(definition, wait_eval=True)
     assert done is True
+
+
+def test_health_payload_and_sample_fallback_policy__AC_MPOD_10() -> None:
+    class _Reg:
+        def loaded_info(self) -> list[dict[str, Any]]:
+            return [{"agent_id": "a1@1.0.1", "version": "1.0.1", "loaded": True}]
+
+    settings = SimpleNamespace(pod_id="pod-a")
+    payload = build_health_payload(_Reg(), settings, detailed=True)
+    assert payload["pod_id"] == "pod-a"
+    assert payload["loaded_count"] == 1
+    assert payload["loaded"][0]["version"] == "1.0.1"
+    assert "mongo" not in payload and "qdrant" not in payload
+
+    assert should_load_sample_fallback(fetch_failed=False, published_count=0, allow_sample_fallback=True) is False
+    assert should_load_sample_fallback(fetch_failed=True, published_count=0, allow_sample_fallback=False) is False
+    assert should_load_sample_fallback(fetch_failed=True, published_count=1, allow_sample_fallback=True) is False
+    assert should_load_sample_fallback(fetch_failed=True, published_count=0, allow_sample_fallback=True) is True
+
+
+def test_runtime_entry_imports_without_cycle__AC_MPOD_11() -> None:
+    """回归：app.main 曾在顶层 import app.core.* 触发 app.core ↔ app.services 循环导入。"""
+    runtime_root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"  # 离线导入，跳过 litellm 远程 cost map 拉取
+    proc = subprocess.run(  # nosec B603 - 固定解释器/代码，不拼接外部输入，shell=False
+        [sys.executable, "-c", "import app.core; import app.main; print('ok')"],
+        cwd=runtime_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr[-1000:]} stdout={proc.stdout[-500:]}"
+    assert "ok" in proc.stdout

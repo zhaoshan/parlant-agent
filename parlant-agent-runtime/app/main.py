@@ -42,6 +42,7 @@ from app.patches.tool_call_span import install_tool_call_span
 from app.patches.tool_payload_limit import install_tool_payload_limit
 from app.routers.app_setup import configure_api
 from app.services import get_runtime, init_runtime
+from app.utils.startup_policy import should_load_sample_fallback
 
 
 def install_runtime_patches(tool_result_max_payload_kb: int = 512) -> None:
@@ -74,6 +75,7 @@ async def _load_published_agents() -> list[str]:
     settings = get_settings()
     loaded: list[str] = []
 
+    fetch_failed = False
     try:
         # trust_env=False：服务间 127.0.0.1 通信必须直连——本机若开系统代理
         # （macOS 网络设置里的 HTTP 代理，httpx trust_env 默认会读），请求会被转给
@@ -87,19 +89,26 @@ async def _load_published_agents() -> list[str]:
             resp = await client.get(f"{settings.server_base_url}/api/internal/published-agents")
             resp.raise_for_status()
             published = resp.json().get("agents", [])
-    except Exception as exc:  # noqa: BLE001 - server 不可达则降级
-        print(f"⚠️ 无法从 server 拉取 published 定义（{type(exc).__name__}: {exc}），"
-              f"降级用本地示例定义加载")
+    except Exception as exc:  # noqa: BLE001 - server 不可达则按策略降级
+        fetch_failed = True
+        print(f"⚠️ 无法从 server 拉取 published 定义（{type(exc).__name__}: {exc}）")
         published = []
 
-    if not published:
-        # 降级：示例定义内存加载（不再写库；惰性导入避免 app.core ↔ app.services 循环导入）
+    if should_load_sample_fallback(
+        fetch_failed=fetch_failed,
+        published_count=len(published),
+        allow_sample_fallback=settings.runtime_allow_sample_fallback,
+    ):
+        # 仅显式允许时降级：示例定义内存加载（不再写库；惰性导入避免循环导入）
         from app.core import load_definition
 
         data = load_definition()
         definition = parse_definition(data)
         agent = await rt.registry.load(definition)
         loaded.append(agent.id)
+        return loaded
+    if not published:
+        print("ℹ️ 暂无 published 定义可加载（不降级示例；生产需等待 server/发布）")
         return loaded
 
     for doc in published:

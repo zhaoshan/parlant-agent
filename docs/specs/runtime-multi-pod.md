@@ -23,6 +23,8 @@
 | AC-MPOD-07 | WHEN `AgentLoader.load(..., wait_eval=True)` 被调用，THE SYSTEM SHALL 同步等待旅程/指南评估任务完成后再返回；`wait_eval=False` 保持后台评估不阻塞 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_loader_wait_eval_awaits_tasks__AC_MPOD_07` |
 | AC-MPOD-08 | WHEN server 发布/回滚调用 `load_agent(wait_eval=True)` 且返回 eval_status.ready=false（failed/blocked/pending），THE SYSTEM SHALL 抛 PublishError 且不写 published 状态、不清空草稿；ready=true 时正常落库 | `parlant-agent-server/tests/test_publish_wait_eval.py::test_publish_requires_ready_eval__AC_MPOD_08` |
 | AC-MPOD-09 | WHERE 前端配置工具引用（关系/指南/旅程/变量），THE SYSTEM SHALL 统一使用 `ToolDef.id` 作为 canonical 引用并展示名称；runtime `resolve_tool` SHALL 按 id 解析（兼容旧 name 引用） | `parlant-agent-web/src/utils/toolRefs.test.ts::uses tool id as option value and shows name label__AC_MPOD_09`、`parlant-agent-runtime/tests/test_phase0_runtime.py::test_remote_tools_instance_isolated__AC_MPOD_06` |
+| AC-MPOD-10 | WHEN 查询 runtime `/health` 或 `/internal/health`，THE SYSTEM SHALL 返回 pod_id、loaded_count（内部接口含 loaded 版本与 eval_summary）且不暴露 Mongo/Qdrant 连接串；WHEN 默认未显式允许示例降级且 server 不可达/无 published，THE SYSTEM SHALL 不加载示例定义；仅 fetch_failed 且显式 `RUNTIME_ALLOW_SAMPLE_FALLBACK=true` 才降级 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_health_payload_and_sample_fallback_policy__AC_MPOD_10` |
+| AC-MPOD-11 | WHEN 在全新 Python 进程中加载 runtime 入口（`import app.core; import app.main`），THE SYSTEM SHALL 不因 `app.core ↔ app.services` 循环导入而失败 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_runtime_entry_imports_without_cycle__AC_MPOD_11` |
 
 ## 边界/错误/兼容检查点
 

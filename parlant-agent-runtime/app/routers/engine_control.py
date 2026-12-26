@@ -21,6 +21,7 @@ from parlant.core.context_variables import ContextVariableStore
 from app.config import get_settings
 from app.models import parse_definition
 from app.services import eval_status, get_runtime
+from app.services.runtime_health import build_health_payload
 
 
 def _pkg_version(name: str) -> str:
@@ -93,7 +94,7 @@ async def configure_internal_api(app: FastAPI) -> None:
             )
         try:
             agent = await rt.registry.load(definition, wait_eval=wait_eval)
-        except Exception as exc:  # noqa: BLE001 - 引擎装配失败
+        except Exception as exc:
             raise HTTPException(status_code=500, detail=f"加载失败：{exc}") from exc
         out: dict[str, Any] = {"agent_id": agent_id, "loaded_agent": agent.id}
         if wait_eval:
@@ -146,7 +147,12 @@ async def configure_internal_api(app: FastAPI) -> None:
 
     @app.get("/internal/health", dependencies=[Depends(require_internal_token)])
     async def internal_health() -> dict[str, Any]:
-        return {"status": "ok", "service": "parlant-agent-runtime"}
+        return build_health_payload(
+            get_runtime().registry,
+            get_settings(),
+            detailed=True,
+            eval_status=eval_status,
+        )
 
     @app.get("/internal/info", dependencies=[Depends(require_internal_token)])
     async def internal_info() -> dict[str, Any]:

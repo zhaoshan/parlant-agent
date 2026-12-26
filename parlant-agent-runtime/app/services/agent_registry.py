@@ -11,16 +11,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
 import parlant.sdk as p
 
+if TYPE_CHECKING:
+    from app.core import AgentLoader
+
 from app.models import AgentDefinition
-from app.core import AgentLoader
 
 
 class AgentRegistry:
     def __init__(self, server: p.Server) -> None:
+        # 延迟导入避免 app.core ↔ app.services 包级循环导入（app.core.__init__ →
+        # loader → builder → app.services.builtin_tools → app.services.__init__）。
+        from app.core import AgentLoader
+
         self._server = server
-        self._loader = AgentLoader(server)
+        self._loader: AgentLoader = AgentLoader(server)
         self._agents: dict[str, p.Agent] = {}
         self._definitions: dict[str, AgentDefinition] = {}
 
@@ -43,6 +52,19 @@ class AgentRegistry:
 
     def list(self) -> list[str]:
         return list(self._agents)
+
+    def loaded_info(self) -> Sequence[dict[str, Any]]:
+        """当前 pod 已加载实例摘要（internal/health 用；不含敏感数据）。"""
+        out: list[dict[str, Any]] = []
+        for aid, definition in self._definitions.items():
+            out.append(
+                {
+                    "agent_id": aid,
+                    "version": getattr(definition.agent, "version", None),
+                    "loaded": True,
+                }
+            )
+        return sorted(out, key=lambda x: x["agent_id"])
 
     def definition(self, agent_id: str) -> AgentDefinition | None:
         """当前生效的定义（回滚/对账用）。"""

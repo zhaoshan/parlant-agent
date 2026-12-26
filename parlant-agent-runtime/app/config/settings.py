@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _APP_DIR = Path(__file__).resolve().parent
@@ -43,6 +43,11 @@ class Settings(BaseSettings):
         env_file=(_WORKSPACE_DIR / ".env", _PROJECT_DIR / ".env"),
         extra="ignore",
     )
+
+    # 实例标识（多 pod 日志/健康检查；可选）
+    pod_id: str = Field(default="", validation_alias=AliasChoices("RUNTIME_POD_ID", "POD_ID"))
+    # 生产禁用示例定义降级：仅显式开启且 server 不可达时才加载本地示例
+    runtime_allow_sample_fallback: bool = False
 
     # 基础设施；必需：.env 的 MONGO_URI / QDRANT_URL
     mongo_uri: str

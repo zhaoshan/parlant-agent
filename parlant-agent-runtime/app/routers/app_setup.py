@@ -5,11 +5,15 @@
 - `/internal/*` 引擎控制面（见 ``engine_control``，只面向 parlant-agent-server）。
 """
 
+from typing import Any
+
 from fastapi import FastAPI
 
 from app.config import get_settings
-from app.routers.engine_control import configure_internal_api
 from app.extensions.observability.langfuse_otel import instrument_fastapi
+from app.routers.engine_control import configure_internal_api
+from app.services import get_runtime
+from app.services.runtime_health import build_health_payload
 
 
 async def configure_api(app: FastAPI) -> None:
@@ -22,10 +26,9 @@ async def configure_api(app: FastAPI) -> None:
     await configure_internal_api(app)
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {
-            "status": "ok",
-            "service": "parlant-agent-runtime",
-            "mongo": settings.mongo_uri.split("@")[-1],  # 不回显账号密码
-            "qdrant": settings.qdrant_url,
-        }
+    async def health() -> dict[str, Any]:
+        try:
+            registry = get_runtime().registry
+        except Exception:  # noqa: BLE001 - 启动早期探活降级
+            registry = None
+        return build_health_payload(registry, settings, detailed=False)
