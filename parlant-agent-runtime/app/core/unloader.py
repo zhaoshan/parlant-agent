@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import parlant.sdk as p
-from parlant.sdk import _Tag
 from parlant.core.agents import AgentStore
 from parlant.core.canned_responses import CannedResponseStore
 from parlant.core.context_variables import ContextVariableStore
@@ -18,6 +17,7 @@ from parlant.core.glossary import GlossaryStore
 from parlant.core.guidelines import GuidelineStore
 from parlant.core.journeys import JourneyStore
 from parlant.core.relationships import RelationshipStore
+from parlant.sdk import _Tag
 
 from app.services import eval_status
 from app.services.builtin_tools import clear_agent_tool_configs
@@ -35,8 +35,12 @@ class AgentUnloader:
         eval_status.drop_instance(agent_id)
         return True
 
-    async def delete_entities(self, agent_id: str) -> None:
-        """删 agent 及所有子实体（指南/旅程/术语/变量/话术）。"""
+    async def delete_entities(self, agent_id: str, *, delete_variables: bool = True) -> None:
+        """删 agent 及所有子实体（指南/旅程/术语/变量/话术）。
+
+        `delete_variables=False` 用于重载同一实例：清理 transient 实体时保留共享
+        ContextVariableStore 的变量定义与客户值（多 pod / 草稿重载不丢值）。
+        """
         clear_agent_tool_configs(agent_id)  # 工具级配置同步清理（重载时 builder 会重新登记）
         container = self._server.container
         tag_id = _Tag.for_agent_id(p.AgentId(agent_id)).id
@@ -87,9 +91,10 @@ class AgentUnloader:
             (GuidelineStore, "list_guidelines", "delete_guideline"),
             (JourneyStore, "list_journeys", "delete_journey"),
             (GlossaryStore, "list_terms", "delete_term"),
-            (ContextVariableStore, "list_variables", "delete_variable"),
             (CannedResponseStore, "list_canned_responses", "delete_canned_response"),
         ]
+        if delete_variables:
+            stores.append((ContextVariableStore, "list_variables", "delete_variable"))
         for store_cls, list_method, del_method in stores:
             store = container[store_cls]
             try:

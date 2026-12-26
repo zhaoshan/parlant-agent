@@ -39,7 +39,7 @@ class AgentEvaluator:
         # （并发双写缓存 + 白烧 LLM）；内容变了指纹不同 → 照常重评（热加载/发布新版本）。
         self._guideline_eval_scheduled: dict[str, str] = {}
 
-    def evaluate_journeys_now(self, instance_id: str, journeys: list[p.Journey]) -> None:
+    def evaluate_journeys_now(self, instance_id: str, journeys: list[p.Journey]) -> list[asyncio.Task[Any]]:
         """热加载旅程**后台评估**并应用节点元数据（journey_node.reachable_follow_ups 等）。
 
         背景：SDK 的评估-应用（_process_evaluations → _apply_single_evaluation）只在
@@ -55,8 +55,10 @@ class AgentEvaluator:
         评估状态登记到 eval_status（server 模拟对话门禁 + eval_quality 语义质检）。
         """
         eval_status.mark_all_pending(instance_id, [str(j.id) for j in journeys])
+        tasks: list[asyncio.Task[Any]] = []
         for journey in journeys:
-            asyncio.create_task(self._evaluate_journey(instance_id, journey))
+            tasks.append(asyncio.create_task(self._evaluate_journey(instance_id, journey)))
+        return tasks
 
     async def _evaluate_journey(self, instance_id: str, journey: p.Journey) -> None:
         # —— 评估诊断日志（2026-09-27 排查草稿热加载评估）：哈希 + cache 命中预判 + 用时 + 分叉数 ——
@@ -132,7 +134,7 @@ class AgentEvaluator:
         finally:
             monitor.cancel()
 
-    def evaluate_guidelines_now(self) -> None:
+    def evaluate_guidelines_now(self) -> list[asyncio.Task[Any]]:
         """装配后**后台**评估**新注册**的指南（continuous / customer_dependent_action_data 等）。
 
         背景（2026-10-22）：启动改零预加载后 SDK `__aexit__` 不再评估任何实体，而
@@ -149,6 +151,7 @@ class AgentEvaluator:
         且会触发 load() 回滚删实体、殃及已调度的旅程评估任务（2026-10-22 踩过）。
         """
         evaluator = self._server._evaluator  # noqa: SLF001
+        tasks: list[asyncio.Task[Any]] = []
         for guideline_id, (args, func) in list(
             self._server._guideline_evaluations.items()  # noqa: SLF001
         ):
@@ -162,7 +165,8 @@ class AgentEvaluator:
             if self._guideline_eval_scheduled.get(guideline_id) == fp:
                 continue  # 同内容已调度过，不再重复评估
             self._guideline_eval_scheduled[guideline_id] = fp
-            asyncio.create_task(self._evaluate_guideline(guideline_id, args, func))
+            tasks.append(asyncio.create_task(self._evaluate_guideline(guideline_id, args, func)))
+        return tasks
 
     async def _evaluate_guideline(self, guideline_id: str, args: tuple, func: Any) -> None:
         """单条指南后台评估 + 应用（结果写入指南 metadata）。失败仅影响该条指南元数据。"""

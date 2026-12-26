@@ -39,8 +39,9 @@ from parlant.core.services.tools.plugins import _tool_decorator_impl  # noqa: SL
 logger = structlog.get_logger()
 
 # 工具注册表：schema 声明的 remote 工具名 -> 生成的 ToolEntry
-# loader 装配时按 agent 定义逐个生成；同名工具可被多个 agent 复用（id 相同视为同一定义）
-_REMOTE_TOOLS: dict[str, Any] = {}
+# 以 (instance_id, tool_id) 为 key：同一工具名在 {agent}@1.0.1 / @1.0.2 / @draft
+# 同时加载时互不覆盖；instance_id 为空保留旧调用方式（单实例/测试兼容）。
+_REMOTE_TOOLS: dict[tuple[str, str], Any] = {}
 
 # runtime 容器注入（agent_loader.load 时调用），供 variable_mappings 结果回写写变量存储
 _container: Any = None
@@ -52,45 +53,62 @@ def set_runtime_services(container: Any) -> None:
     _container = container
 
 
-def register_remote_tools(tools: list[Any]) -> list[str]:
+def register_remote_tools(tools: list[Any], *, instance_id: str = "") -> list[str]:
     """按 AgentDefinition 的 tools 声明生成/注册 remote 工具，返回新注册的工具名。
 
     tools: definition.tools.tools（ToolDef 列表）。仅处理 source == "remote"。
-    幂等：同名工具已注册则跳过（复用），避免重复加载重复创建。
+    工具按 `(instance_id, tool_id)` 隔离，避免版本化/草稿实例同 pod 互相覆盖。
     """
     registered: list[str] = []
     for t in tools:
         if (t.source or "builtin") != "remote":
             continue
-        entry = make_http_tool(t)
+        entry = make_http_tool(t, instance_id=instance_id)
         # 同名重注册 = 覆盖（与 parlant PluginServer.enable_tool 语义一致）：
         # 旧实现"同名跳过"会让首次注册的配置永久生效——published 先加载（无
         # variable_mappings 的旧声明）后，草稿的 mappings/URL 修改永远进不了闭包。
         # 工具按名全局共享，后加载者覆盖（草稿试跑期草稿生效；发布后 published
         # 重载再覆盖回来，同配置无感）。配置变化时留痕。
-        if t.id in _REMOTE_TOOLS:
-            logger.info(f"[remote-tool:{t.id}] 重注册（配置以后加载者为准）")
-        _REMOTE_TOOLS[t.id] = entry
+        key = (instance_id, t.id)
+        if key in _REMOTE_TOOLS:
+            logger.info(f"[remote-tool:{t.id}] 实例 {instance_id or '-'} 重注册")
+        _REMOTE_TOOLS[key] = entry
+        # 兼容旧定义按 name 引用（canonical 仍为 id）；仅在 name 未占用时建别名
+        if t.name and t.name != t.id:
+            alias_key = (instance_id, t.name)
+            _REMOTE_TOOLS.setdefault(alias_key, entry)
         registered.append(t.id)
     return registered
 
 
-def resolve_remote_tool(name: str) -> Any:
-    """按定义层工具名取已生成的 remote ToolEntry；未知抛 KeyError。"""
-    if name not in _REMOTE_TOOLS:
-        raise KeyError(f"未知 remote 工具 '{name}'，可用：{sorted(_REMOTE_TOOLS)}")
-    return _REMOTE_TOOLS[name]
+def resolve_remote_tool(name: str, *, instance_id: str = "") -> Any:
+    """按定义层工具引用（canonical=ToolDef.id，兼容旧 name）取 remote ToolEntry。"""
+    key = (instance_id, name)
+    if key in _REMOTE_TOOLS:
+        return _REMOTE_TOOLS[key]
+    if instance_id and ("", name) in _REMOTE_TOOLS:
+        return _REMOTE_TOOLS[("", name)]
+    available = sorted(k[1] for k in _REMOTE_TOOLS)
+    raise KeyError(f"未知 remote 工具 '{name}'，可用：{available}")
 
 
-def make_http_tool(tool_def: Any) -> Any:
-    """把一个 remote 工具声明生成绑定了配置的 ToolEntry。
+def make_http_tool(tool_def: Any, *, instance_id: str = "") -> Any:
+    """把一个 remote 工具声明生成绑定了配置的 ToolEntry（按实例命名空间隔离）。
 
     tool_def: app.models.definition.ToolDef（id/name/description/method/url/
     headers/input_schema/timeout_seconds/consequential）。
     函数体闭包捕获 method/url/headers/timeout；业务参数签名由 input_schema
     的 properties 合成（额外注入可选 headers/request_body 两个控制参数）。
     """
-    name = tool_def.name or tool_def.id
+    base_name = tool_def.name or tool_def.id
+    # 实例级唯一工具名/ToolId：避免 PluginServer 全局同名覆盖；空 instance_id 保持旧名
+    if instance_id:
+        import hashlib as _hashlib
+
+        tag = _hashlib.sha256(instance_id.encode("utf-8")).hexdigest()[:8]
+        name = f"{base_name}__{tag}"
+    else:
+        name = base_name
     method = (tool_def.method or "GET").upper()
     url_template = tool_def.url or ""
     static_headers: dict[str, str] = dict(tool_def.headers or {})

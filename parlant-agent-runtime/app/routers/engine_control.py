@@ -81,6 +81,7 @@ async def configure_internal_api(app: FastAPI) -> None:
         rt = get_runtime()
         payload = await request.json()
         data = payload.get("definition", payload) if isinstance(payload, dict) else payload
+        wait_eval = bool(payload.get("wait_eval", False)) if isinstance(payload, dict) else False
         try:
             definition = parse_definition(data)
         except Exception as exc:  # pydantic.ValidationError
@@ -91,10 +92,13 @@ async def configure_internal_api(app: FastAPI) -> None:
                 detail=f"定义 agent.id({definition.agent.id}) 与路径 {agent_id} 不一致",
             )
         try:
-            agent = await rt.registry.load(definition)
+            agent = await rt.registry.load(definition, wait_eval=wait_eval)
         except Exception as exc:  # noqa: BLE001 - 引擎装配失败
             raise HTTPException(status_code=500, detail=f"加载失败：{exc}") from exc
-        return {"agent_id": agent_id, "loaded_agent": agent.id}
+        out: dict[str, Any] = {"agent_id": agent_id, "loaded_agent": agent.id}
+        if wait_eval:
+            out["eval_status"] = eval_status.get_status(agent_id)
+        return out
 
     @app.post("/internal/agents/{agent_id}/unload", dependencies=[Depends(require_internal_token)])
     async def unload_agent(agent_id: str) -> dict[str, Any]:

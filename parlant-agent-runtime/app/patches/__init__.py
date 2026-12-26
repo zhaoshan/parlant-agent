@@ -16,5 +16,6 @@
 - ``plugin_client_proxy.py``  插件工具客户端 trust_env=False（本地 :8818 调用不被系统代理劫持）
 - ``tool_call_span.py``    工具调用 Langfuse observation（type=tool，input=参数 / output=结果）
 - ``span_enrichment.py``   引擎容器 span（preparation_iteration/guideline_matcher/tool_caller/message_generation/response_analysis）input/output 补充
+- ``deterministic_variables.py`` 变量确定性 id / 幂等创建（多 pod 共享变量 store）
 - ``next_step.py``         预留占位（未启用）
 """

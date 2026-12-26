@@ -374,15 +374,18 @@ BUILTIN_TOOLS: dict[str, Any] = {
 }
 
 
-def resolve_tool(name: str) -> Any:
-    """按定义层工具名解析 ToolRef；内置未命中则查 remote 远程工具。"""
+def resolve_tool(name: str, *, instance_id: str = "") -> Any:
+    """按定义层工具名解析 ToolRef；内置未命中则查 remote 远程工具。
+
+    `instance_id` 用于 remote 工具的实例级隔离（版本化/草稿并存不互相覆盖）。
+    """
     if name in BUILTIN_TOOLS:
         return BUILTIN_TOOLS[name]
     # remote 远程服务工具（通用 HTTP 内核，见 http_tools.py）——loader 装配时
     # register_remote_tools 已按 schema 声明生成；此处兜底解析。
     from app.services.http_tools import resolve_remote_tool
 
-    return resolve_remote_tool(name)
+    return resolve_remote_tool(name, instance_id=instance_id)
 
 
 def builtin_tool_catalog() -> list[dict[str, Any]]:

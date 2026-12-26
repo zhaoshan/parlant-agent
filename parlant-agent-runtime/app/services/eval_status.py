@@ -50,8 +50,13 @@ def drop_instance(instance_id: str) -> None:
 
 
 def get_status(instance_id: str) -> dict:
-    """server 门禁查询：ready = 全部旅程 completed（无旅程 = 就绪）+ 明细/汇总。"""
+    """server 门禁查询：ready = 全部旅程 completed（无旅程 = 就绪）+ 明细/汇总。
+
+    未登记（实例未加载/未知）与已登记但无旅程必须区分：前者返回 loaded=False、
+    ready=False，避免 LB 打到未加载实例的 pod 时返回 ready=True 误放行。
+    """
     with _LOCK:
+        known = instance_id in _ENTRIES
         journeys = {
             jid: {"status": e.status, "issues": e.issues, "detail": e.detail}
             for jid, e in _ENTRIES.get(instance_id, {}).items()
@@ -59,5 +64,14 @@ def get_status(instance_id: str) -> dict:
     summary: dict[str, int] = {"pending": 0, "completed": 0, "failed": 0, "blocked": 0}
     for j in journeys.values():
         summary[j["status"]] = summary.get(j["status"], 0) + 1
+    if not known:
+        return {
+            "agent_id": instance_id,
+            "loaded": False,
+            "ready": False,
+            "journeys": {},
+            "summary": summary,
+            "detail": "instance_not_loaded",
+        }
     ready = all(j["status"] == "completed" for j in journeys.values()) if journeys else True
-    return {"agent_id": instance_id, "ready": ready, "journeys": journeys, "summary": summary}
+    return {"agent_id": instance_id, "loaded": True, "ready": ready, "journeys": journeys, "summary": summary}

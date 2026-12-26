@@ -56,7 +56,7 @@ class AgentBuilder:
         )
 
         set_http_tools_services(self._server.container)
-        register_remote_tools(definition.tools.tools)
+        register_remote_tools(definition.tools.tools, instance_id=agent_def.id)
         # 工具级配置（内置工具用，如 tavily_search 的 api_key）：按 agent 实例登记，
         # 调用期经 ToolContext.agent_id 查表（ToolEntry 全局共享，无法按 agent 闭包捕获）
         set_agent_tool_configs(agent_def.id, definition.tools.tools)
@@ -108,20 +108,37 @@ class AgentBuilder:
         return id_map
 
     async def _build_variables(self, agent: p.Agent, definition: AgentDefinition) -> None:
+        expected_ids: set[str] = set()
         for var in definition.variables.variables:
             tool_ref = None
             if var.tool:
                 # 变量关联工具：freshness_rules 过期时引擎以**空参数**自动调工具刷新
                 # （engine.py 变量加载路径 arguments={}）→ remote 工具内核会自动注入
                 # customer_id，URL 用 {customer_id} 占位即可，见 http_tools.py。
-                tool_ref = resolve_tool(var.tool)
+                tool_ref = resolve_tool(var.tool, instance_id=agent.id)
             variable = await agent.create_variable(
                 name=var.name,
                 description=var.description or None,
                 tool=tool_ref,
                 freshness_rules=var.freshness_rules or None,
             )
+            expected_ids.add(str(variable.id))
             await variable.set_value_for_agent(agent, var.default_value)
+        # 清理本次定义中已移除的旧变量（重载不再全量删除共享 store，避免丢客户值）
+        try:
+            from parlant.core.context_variables import ContextVariableStore
+
+            store = cast(Any, self._server.container)[ContextVariableStore]
+            agent_tag = _Tag.for_agent_id(p.AgentId(agent.id)).id
+            for old in await store.list_variables(tags=[agent_tag]):
+                if str(old.id) in expected_ids:
+                    continue
+                try:
+                    await store.delete_variable(old.id)
+                except Exception as exc:  # noqa: BLE001 - 尽力清理
+                    logger.warning(f"清理已移除变量失败 var={old.id} agent={agent.id}: {exc}")
+        except Exception as exc:  # noqa: BLE001 - 清理失败不阻断加载
+            logger.warning(f"清理已移除变量失败 agent={agent.id}: {type(exc).__name__}: {exc}")
 
     async def _build_journeys(
         self, agent: p.Agent, definition: AgentDefinition
@@ -161,7 +178,7 @@ class AgentBuilder:
         node_store = self._server.container[JourneyStore]
         for s in journey_def.states:
             stype = _STATE_TYPES.get(s.type, p.ChatJourneyState)
-            tools = [resolve_tool(t) for t in s.tool_state]
+            tools = [resolve_tool(t, instance_id=agent.id) for t in s.tool_state]
             action = _fmt_safe(s.chat_state or s.tool_instruction) or None
             state_id = p.JourneyStateId(f"{s.id}{suffix}")
             # [跨定义撞号防御·2026-09-27] load() 幂等：本实例旧实体已在开头删净，此时
@@ -296,7 +313,7 @@ class AgentBuilder:
         """
         suffix = _instance_suffix(agent.id)
         canreps = [canrep_map[c] for c in g.canned_responses if c in canrep_map]
-        tools = [resolve_tool(t) for t in g.tools]
+        tools = [resolve_tool(t, instance_id=agent.id) for t in g.tools]
         target = journey_map.get(g.journey_ids[0]) if g.journey_ids else None
         gid = p.GuidelineId(f"{g.id}{suffix}") if g.id else None
         if observation:
@@ -366,8 +383,8 @@ class AgentBuilder:
         kind_map = {k.value: k for k in RelationshipKind}
         created = skipped = 0
         for rel in definition.relationships.relationships:
-            src = self._resolve_relationship_entity(rel.source, guideline_ids, journey_ids, suffix)
-            dst = self._resolve_relationship_entity(rel.target, guideline_ids, journey_ids, suffix)
+            src = self._resolve_relationship_entity(rel.source, guideline_ids, journey_ids, suffix, instance_id=agent.id)
+            dst = self._resolve_relationship_entity(rel.target, guideline_ids, journey_ids, suffix, instance_id=agent.id)
             kind = kind_map.get((rel.kind or "").lower())
             if src is None or dst is None:
                 skipped += 1
@@ -400,6 +417,7 @@ class AgentBuilder:
         guideline_ids: set[str],
         journey_ids: set[str],
         suffix: str,
+        instance_id: str = "",
     ) -> RelationshipEntity | None:
         """把定义层引用字符串解析为引擎关系实体（GUIDELINE / TAG_ALL / TOOL）；无法识别返回 None。
 
@@ -419,7 +437,7 @@ class AgentBuilder:
                 kind=RelationshipEntityKind.TAG_ALL,
             )
         try:
-            tool_ref = resolve_tool(ref)
+            tool_ref = resolve_tool(ref, instance_id=instance_id)
         except KeyError:
             return None
         return RelationshipEntity(

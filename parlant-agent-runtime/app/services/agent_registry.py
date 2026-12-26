@@ -24,9 +24,9 @@ class AgentRegistry:
         self._agents: dict[str, p.Agent] = {}
         self._definitions: dict[str, AgentDefinition] = {}
 
-    async def load(self, definition: AgentDefinition) -> p.Agent:
-        """装配（或热更新）一个 agent 并注册。"""
-        agent = await self._loader.load(definition)
+    async def load(self, definition: AgentDefinition, *, wait_eval: bool = False) -> p.Agent:
+        """装配（或热更新）一个 agent 并注册；wait_eval=True 同步等待评估任务。"""
+        agent = await self._loader.load(definition, wait_eval=wait_eval)
         self._agents[definition.agent.id] = agent
         self._definitions[definition.agent.id] = definition
         return agent

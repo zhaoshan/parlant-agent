@@ -10,12 +10,14 @@ builder.py，评估编排见 evaluator.py，级联删除见 unloader.py，小工
 
 from __future__ import annotations
 
+import asyncio
+
 import parlant.sdk as p
 
-from app.models.definition import AgentDefinition
 from app.core.builder import AgentBuilder
 from app.core.evaluator import AgentEvaluator
 from app.core.unloader import AgentUnloader
+from app.models.definition import AgentDefinition
 
 
 class AgentLoader:
@@ -27,24 +29,28 @@ class AgentLoader:
         self._evaluator = AgentEvaluator(server)
         self._unloader = AgentUnloader(server)
 
-    async def load(self, definition: AgentDefinition) -> p.Agent:
+    async def load(self, definition: AgentDefinition, *, wait_eval: bool = False) -> p.Agent:
         agent_def = definition.agent
         # 幂等清理：**无条件**先卸载再重建——不能只在本进程 find_agent 命中时才清：
         # variable_store 已外置 Mongo（持久化）而 AgentStore 瞬态，runtime 重启后
         # find_agent 必 miss，若跳过清理，旧代变量实体（含 tool 绑定）会在 Mongo 里
         # 逐代累积，引擎按 tag 全量加载 → 每代各触发一次 freshness 工具调用
         # （2026-11-30 实测：draft tag 下 3 代旧绑定 → 单次加载 10+ 次重复调工具）。
-        await self._unloader.delete_entities(agent_def.id)
+        await self._unloader.delete_entities(agent_def.id, delete_variables=False)
         try:
             agent, journey_map = await self._builder.build(definition)
         except Exception:
             # 失败回滚：删干净（仅当 agent 已存在时；create_agent 未成功则无可删）
             if await self._server.find_agent(id=agent_def.id):
-                await self._unloader.delete_entities(agent_def.id)
+                await self._unloader.delete_entities(agent_def.id, delete_variables=False)
             raise
         # 装配成功后调度后台评估（旅程分叉表 + 指南元数据；见 evaluator）
-        self._evaluator.evaluate_journeys_now(agent_def.id, list(journey_map.values()))
-        self._evaluator.evaluate_guidelines_now()
+        tasks = list(self._evaluator.evaluate_journeys_now(agent_def.id, list(journey_map.values())))
+        tasks.extend(self._evaluator.evaluate_guidelines_now())
+        if wait_eval and tasks:
+            # 发布/准备路径：同步等待评估完成（含失败/blocked 状态写入 eval_status），
+            # 不阻塞普通按需加载路径。
+            await asyncio.gather(*tasks, return_exceptions=True)
         return agent
 
     async def unload(self, agent_id: str) -> bool:
