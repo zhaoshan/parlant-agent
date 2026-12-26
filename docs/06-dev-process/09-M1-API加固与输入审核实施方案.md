@@ -1,6 +1,6 @@
 # 16. M1 实施方案：API 加固 + 输入审核（含统一接入层/IAM 兼容设计）
 
-> 状态：**方案已定，待实施**（2026-10-08）。
+> 状态：**部分实施（2026-12-25）**——鉴权骨架/路由权限点/内部 token/CORS/SSE token/gateway Provider 已落地（见 §8.4、`docs/06-dev-process/11`）；**未实施**：输入审核（4.7）、业务审计表（4.8）、限流（4.6）与对应验收项。方案初稿日期 2026-10-08。
 > 范围：`plan/阶段5-生产化` 的 **5.3 API 加固** + **5.1 输入审核**，作为"敢上线"的 M1 里程碑。
 > 硬性约束：**为未来接入统一接入层（Gateway + IAM 权限体系）预留无缝切换的接缝（seam）**——依据
 > `/Users/zhaoshan/workspace/unify-iam-server/20260825-Gateway-权限体系架构设计.md`。
@@ -193,9 +193,9 @@ class AuthorizationContext:
 - [x] runtime host 收紧后 8000/8818 不再对公网监听（`lsof -iTCP` 验证）
 - [x] CORS 收紧：非白名单来源被拦；web(5173) 正常
 - [x] SSE 事件流经 query token（dev）正常透传
-- [ ] 违规输入命中 Guard → 预设拒绝话术 + 不转发引擎 + `audit_log` 落一条
-- [ ] `save/publish/delete` 各落一条审计（含 userId）
-- [ ] 全链路回归：首页创建→构建→发布→试跑→观测 带鉴权后仍通
+- [ ] 违规输入命中 Guard → 预设拒绝话术 + 不转发引擎 + `audit_log` 落一条（未实施：输入审核）
+- [ ] `save/publish/delete` 各落一条审计（含 userId）（未实施：业务审计表）
+- [ ] 全链路回归：首页创建→构建→发布→试跑→观测 带鉴权后仍通（待联调回归）
 
 ---
 

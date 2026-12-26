@@ -2,6 +2,7 @@
 
 > 自研机制深挖 + 运维手册。旅程为什么能"知道下一步去哪"、缓存怎么命中、什么时候会坏、坏了怎么修。
 > 案例基于 2026-09-26 草稿敏感分支事故（残缺评估导致旅程跑偏）+ 2026-09-27 哈希常量事故（SDK 缺陷导致评估永不刷新）的完整排查实录。
+> **2026-12-25 补充**：缓存/评估健壮性已由 `app/patches/` 兜底——`atomic_json_file`（缓存原子写）、`journey_hash_stable`（稳定结构哈希）、`journey_eval_braces`（条件花括号转义）、`eval_model_split` + 模型护栏（评估模型未验证时 fail-closed）；评估状态由 `eval_status` 登记供模拟对话门禁。
 
 ## 一、评估是什么
 
@@ -18,7 +19,7 @@ Parlant 在实体（指南/旅程）进入引擎时，用 LLM 对实体内容做
 
 SDK 的评估-应用流程（`_process_evaluations → _apply_single_evaluation`）只在 `p.Server().__aexit__` 执行一次，只覆盖"启动前已加载"的实体。我们的架构里实体是**热加载**的（发布推送、@draft 草稿实例）——等不到 `__aexit__` 的评估，节点缺 `reachable_follow_ups` → 运行时 fork 选择条件为空 → LLM 任何回答都是 `invalid condition id` → 路径 `[None]` → **旅程瘫痪**。
 
-修复（`parlant-agent-runtime/app/services/agent_loader.py` `_evaluate_journeys_now`）：`load()` 装配完即 `asyncio.create_task` 后台逐旅程评估并应用。**必须后台化**：旅程评估是逐节点多次 LLM 调用（实测可达数分钟），阻塞会拖死 load/会话创建；评估完成前 fork 暂不可推进（entry/普通节点不受影响）；评估失败仅影响分叉推进，不阻断加载。完成时打印 `✅ 旅程评估完成：<title> (<journey_id>)`。
+修复（现 `parlant-agent-runtime/app/core/evaluator.py` `evaluate_journeys_now`，由 `app/core/loader.py` 调度）：`load()` 装配完即 `asyncio.create_task` 后台逐旅程评估并应用。**必须后台化**：旅程评估是逐节点多次 LLM 调用（实测可达数分钟），阻塞会拖死 load/会话创建；评估完成前 fork 暂不可推进（entry/普通节点不受影响）；评估失败仅影响分叉推进，不阻断加载。完成时打印 `✅ 旅程评估完成：<title> (<journey_id>)`。
 
 > **对照：为什么官方示例（healthcare.py 等）不需要这套。** 示例是"同步脚本"模式——`async with p.Server() as server:` 块内创建全部实体（`create_journey` / `create_guideline` 返回前即把实体注册进 `_journey_evaluations` / `_guideline_evaluations`，sdk.py:5459），块退出时 `Server.__aexit__` 自动 `_process_evaluations()` 一次性评估+应用（sdk.py:4325），且顺序是**先评估（4325）→ 再索引（4331）→ 最后才起 HTTP（4340）** → 分叉表在第一条请求前已就位，运行期 fork 直接读表。缓存对示例只是"首次 miss、之后命中"，结构固定、无多实例，§3.6 的哈希常量缺陷碰不到。本架构是**常驻服务 + 热加载**，实体创建发生在 `__aexit__` 早已过去之后，才需要自建这套补评估。
 
@@ -28,9 +29,9 @@ SDK 的评估-应用流程（`_process_evaluations → _apply_single_evaluation`
 
 **机制**：迭代2 `_run_additional_preparation_iteration` 靠 `find_guidelines_that_need_reevaluation`（`entity_cq.py:390`）**反查「journey_node_tag → tool」的 REEVALUATION 关系**来重建旅程批处理、推进 tool 出边。若关系缺失 → 重评估返回 0 条（实测 `engine.reeval reevaluate=0`）→ 旅程批处理不跑 → tool 出边不推进。
 
-**根因**：REEVALUATION 关系**只在 SDK 的 `_transition()`（fluent API，sdk.py:1520）里创建**；直接用 `journey._create_state` + `create_transition` 装配（我们的 `agent_loader.py`）会绕过它 → 关系缺失。
+**根因**：REEVALUATION 关系**只在 SDK 的 `_transition()`（fluent API，sdk.py:1520）里创建**；直接用 `journey._create_state` + `create_transition` 装配（我们的 `app/core/builder.py`）会绕过它 → 关系缺失。
 
-**修复（loader 必做）**：建 tool 状态时按 SDK 同款补建（`agent_loader.py _build_journey`）：
+**修复（loader 必做）**：建 tool 状态时按 SDK 同款补建（`app/core/builder.py _build_journey`）：
 ```python
 await relationship_store.create_relationship(
     source=RelationshipEntity(id=_Tag.for_journey_node_id(state.id).id, kind=RelationshipEntityKind.TAG_ALL),
@@ -123,7 +124,7 @@ xxh3_128("jny_LuAwQZ@draft:PB6GqXLcEz:") == "7c14e07c"   # 常量
 xxh3_128("jny_LuAwQZ@draft:sta_4h4nEZ@draft:...") == "4502f92e"
 ```
 
-**修复**（`agent_loader.py::_build_journey`）：装配时手动补齐两个列表——
+**修复**（`app/core/builder.py::_build_journey`）：装配时手动补齐两个列表——
 
 ```python
 cast(list, journey.states).append(state)                       # 每个 _create_state 之后
@@ -162,7 +163,7 @@ cast(list, journey.transitions).extend(created_transitions)    # 全部转移建
 **与模式 B 的本质区别**：模式 B 是"评估内容残缺，但删条目/换模型后可重评估"；模式 C 是"**评估根本不刷新**"——即使每次评估都完整，旧结论也永远占着缓存位。模式 B 的 09-26 事故（草稿只有 4 条分叉）底层其实也叠加了模式 C：草稿哈希是常量，03:13 那次之后从未重评估过。
 
 排查路径：
-1. `[eval诊断]` 日志（agent_loader.py `_evaluate_journey` 插桩，可长期保留）：`cache命中预判=True 用时=0.0s` 且 `分叉数` 缺新状态 → 结构没进哈希。
+1. `[eval诊断]` 日志（`app/core/evaluator.py::_evaluate_journey` 诊断日志，可长期保留）：`cache命中预判=True 用时=0.0s` 且 `分叉数` 缺新状态 → 结构没进哈希。
 2. 手工复算哈希（§3.1 / §3.6）：若 node_ids 只有根节点一个 → SDK 未填充列表。
 3. 修好加载器后重算 → 新哈希 miss → 全量重评估 → `分叉数` 出现新分支（如 `sta_kQ3mZ9@draft: 1`）。
 
@@ -238,7 +239,7 @@ EOF
 | 事项 | 命令/位置 |
 |---|---|
 | 看启动评估是否完成 | runtime 日志 `✅ 旅程评估完成` / `⚠️ 旅程评估失败` |
-| 看会话旅程路径 | 日志 `journey.progress session=<id> paths={...}`（插桩于 engine.py） |
+| 看会话旅程路径 | 日志 `journey.progress session=<id> paths={...}`（由 EngineHooks 输出，`app/extensions/observability/hooks.py`） |
 | 看 fork 选了哪条 | 日志 `命中转移条件[N]=<条件文本>` |
 | 读变量实体+存储值 | `curl --noproxy '*' -s http://127.0.0.1:8000/context-variables/<var_id>?include_values=true` |
 | 查评估哈希/命中预判 | `[eval诊断]` 日志（agent_loader.py `_evaluate_journey` 插桩，见 §四 模式 C） |

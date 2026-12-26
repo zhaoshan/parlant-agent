@@ -1,130 +1,52 @@
 # parlant-agent-server
 
-**BFF / 元数据服务**：前端（parlant-agent-web）唯一后端入口。承载 Agent 定义 CRUD / 版本 / 发布编排（**定义层唯一写方**）+ 会话代理（REST + SSE 透传）。**本服务不承载 Parlant 引擎**——引擎在 parlant-agent-runtime（p.Server()）。
+**BFF / 元数据服务**：前端唯一后端入口。承载 Agent 定义 CRUD / 版本 / 发布编排（定义层唯一写方）、会话代理（REST + SSE 透传）、技能市场、诊断、自动仿真、鉴权与观测查询；不承载 Parlant 引擎（在 runtime）。
 
-> 无状态、易水平扩展；与 runtime 的交互现阶段用同步 HTTP + SSE 透传（消息队列推迟到阶段5 多 pod）。
-
-## 职责边界
-
-| 职责 | 说明 |
-|---|---|
-| Agent 定义 CRUD/版本 | MongoDB `agent_definitions` 由本服务**独占写**；schema = `agent-definition.json` |
-| 发布/回滚编排 | 发布=推送定义给 runtime `POST /internal/agents/{id}/load` 热加载 → 成功才置 published（旧版本 archived）；失败不改状态 |
-| 会话代理 | 转发 Parlant REST（runtime `:8000`），建会话/发消息/查会话 |
-| SSE 透传 | 订阅 runtime `GET /sessions/{id}/events?sse=true` 逐帧转发给 web，断线按 `min_offset` 续传 |
-| 用户维度台账 | MySQL `user_sessions` / `session_messages`：会话台账、消息级历史（阶段5 还将承载用户/登录/权限） |
-
-## 快速启动
+## 启动
 
 ```bash
-# 0. 依赖
 uv sync
-
-# 1. 环境变量
-cp .env.example .env   # 填 RUNTIME_BASE_URL / MONGO_URI / MYSQL_URI / PORT
-
-# 2. 启动（需先有 MongoDB、MySQL；runtime 可在/不在，定义类接口可独立工作）
-.venv/bin/python -m app.main
-# 或 uvicorn app.main:app --host 0.0.0.0 --port 8081
+cp .env.example .env   # 填 MONGO_URI / MYSQL_URI / INTERNAL_TOKEN / RUNTIME_BASE_URL 等
+.venv/bin/python -m app.main   # 监听 0.0.0.0:8081
 ```
 
-服务监听 `0.0.0.0:8081`（8080 常被本机 Docker 进程占用，故取 8081）。
+前置：MongoDB、MySQL、MinIO；可选 Langfuse / RAGFlow。启动 lifespan 自动幂等建表/迁移（`ensure_schema`/`ensure_indexes`）。
 
-## 环境变量
+## 能力与主要路由
 
-见 `.env.example`：
-
-| 变量 | 必需 | 说明 |
-|---|---|---|
-| `RUNTIME_BASE_URL` | 否 | 下游 parlant-agent-runtime（默认 `http://127.0.0.1:8000`） |
-| `RUNTIME_TIMEOUT` | 否 | 常规请求超时（默认 `30.0`；load 单独 600s，见下） |
-| `MONGO_URI` | **是** | 定义层（缺失则启动报错） |
-| `MYSQL_URI` | **是** | 会话台账（缺失则启动报错） |
-| `HOST` / `PORT` | 否 | 服务监听（默认 `0.0.0.0` / `8081`） |
-| `CORS_ALLOW_ORIGINS` | 否 | 跨域（默认 `*`，生产收紧为 web 来源，逗号分隔） |
-
-## 关键端点
-
-### /api/agents/*（定义层，本服务独占写）
-
-| 端点 | 说明 |
+| 域 | 路由与说明 |
 |---|---|
-| `GET  /api/agents` | 列表（agent_id / published_version / latest_version / loaded，含 summary 计数） |
-| `POST /api/agents` | 保存/创建（version=「draft」槽，每 agent 一个草稿；校验失败 422） |
-| `GET  /api/agents/{id}` | 详情 + 完整定义 + 组件统计 |
-| `GET  /api/agents/{id}/versions` | 版本历史 |
-| `POST /api/agents/{id}/publish` | 发布（无 version 时 patch+1：`_next_version`；手动指定校验唯一/409）。流程：取 draft 槽草稿 → 定目标版本 → 推 runtime 热加载 → 落 target=published（旧 published 置 archived）→ 清空 draft 槽 |
-| `POST /api/agents/{id}/rollback` | 回滚到指定已发布版本（也清 draft 槽） |
-| `DELETE /api/agents/{id}/versions/{version}` | 单版本删除（不能删当前 published） |
-| `DELETE /api/agents/{id}` | 停用：卸载 runtime 引擎实体（定义版本仍留库） |
+| 定义与版本 | `/api/agents`：列表/详情/保存草稿/发布/回滚/版本/旅程布局/`POST /{id}/audit` 静态审计/`eval-status` |
+| 会话与台账 | `/api/customers`、`/api/sessions`（建会话、列表、关闭、删除、事件、消息历史、SSE 透传）；`user_sessions` / `session_messages`（MySQL，UTC naive） |
+| 人工转交 | `/api/sessions/{id}/handoff`、`/handoff/claim`、`/handoff/return`、`/api/handoff/queue`；`/api/internal/sessions/{id}/handoff` |
+| 技能市场 | `/api/skills`：预置/手动/zip、文件下载、预检/试运行、输出契约、解析预览、`evidence_fusion` 开关；`/api/internal/skills/invoke` |
+| 自动仿真 | `/api/agents/{agent_id}/sim-configs`、`/api/agents/{agent_id}/sim-runs`（后台客户模拟器执行） |
+| 诊断 | `/api/sessions/{session_id}/diagnosis`（异步任务 + latest） |
+| 渠道 Widget | `/api/widget/*` 公开 API（key + HMAC token + Origin 白名单）；`/api/agents/{agent_id}/widgets/*` 管理 CRUD |
+| 观测与设置 | `/api/traces/*`（Langfuse 代理 + artifact）、`/api/settings`（平台配置）、`/api/tools/builtin` |
+| 鉴权 | `AUTH_MODE=dev|gateway`；`app/authz/` Provider/权限点/中间件；`/api/auth/*`（mode/login/refresh/sso/memberships/switch-tenant、`/api/me`） |
+| 内部 | `/api/internal/*`：published-agents、settings、artifacts；与 runtime 共享 `INTERNAL_TOKEN` |
 
-> **草稿试跑**：`mode: draft` 的会话绑定 `{agent_id}@draft` 独立实例（`_ensure_draft_instance` 幂等加载），试跑行为不影响线上 published 实体；草稿会话关闭/删除后无剩余活跃时立即卸载 `@draft` 实例（`_release_draft_instance`）。
-
-### /api/sessions/* 与 /api/customers/*（会话代理 + SSE 透传）
-
-| 端点 | 说明 |
-|---|---|
-| `POST /api/customers` / `GET /api/customers` | 客户（转发 runtime；**建会话前必须先建客户**，或传内置 `guest`） |
-| `POST /api/sessions` | 建会话：转发 runtime + 落 MySQL 台账（`source` 渠道：online/simulate/auto_sim；`mode`: draft/published） |
-| `GET  /api/sessions` | 台账列表，`?agent_id=&source=&user_id=&offset=&limit=`（条件可空） |
-| `GET  /api/sessions/{id}` | runtime 会话 + 台账字段合并 |
-| `POST /api/sessions/{id}/close` | 主动关闭（台账标记 normal 正常结束） |
-| `DELETE /api/sessions/{id}` | 删除台账 + 级联删消息历史 |
-| `POST /api/sessions/{id}/events` | 发消息/事件（body 原样透传，如 `{kind,source,message}`） |
-| `GET  /api/sessions/{id}/events` | **SSE 透传**（`sse=true`，min_offset/wait_for_data 透传；旁路解析 ai_agent 消息落 session_messages） |
-| `GET  /api/sessions/{id}/messages` | 消息级历史（session_messages），可按 `request_id` 过滤 |
-
-**请求上下文传递**：`request_id / user_id / user_name` 用 **query 参数**传（URL 编码 UTF-8）——header 传中文会 latin-1 乱码；server 注入事件 metadata 留存 runtime，用于消息历史落库与 trace 关联。
-
-### /api/internal/*（面向 runtime）
-
-| 端点 | 说明 |
-|---|---|
-| `GET /api/internal/published-agents` | 返回全部 published 定义的 agent_id/version/definition（runtime 启动拉取） |
-
-### 其他
-
-- `GET /health`：三项探活（本服务 + Mongo + MySQL，聚合展示）。
-
-## 代码结构（app 包）
+## 代码结构
 
 ```
 app/
-├── main.py              # 装配：lifespan 建 连接层→仓储层→服务层，路由统一注册
-├── config/settings.py   # 集中配置（读 .env）
-├── models/api.py        # 请求/响应 DTO（SessionCreateBody / PublishBody / ...）
-├── databases/           # 连接管理：MongoConnection / MySqlConnection（只出句柄，不写业务）
-├── repository/          # 仓储层（注入连接句柄）
-│   ├── agent_definition_repository.py   # agent_definitions（Mongo）
-│   ├── user_session_repository.py       # user_sessions 台账（MySQL，SQLAlchemy async + aiomysql）
-│   └── session_message_repository.py    # session_messages 消息级历史（幂等 upsert）
-├── services/
-│   ├── agents.py        # AgentDefinitionService：版本规则/发布编排/PublishError
-│   └── sessions.py      # SessionService：代理 + 台账读写 + SSE 旁路消息记录
-├── boundary/
-│   └── runtime_client.py # RuntimeClient：runtime HTTP 客户端（httpx 异步 + SSE 流式订阅）
-└── routers/             # health / api_agents / api_sessions(+customers) / api_internal
+├── main.py             # lifespan 装配连接/仓储/服务、路由与中间件（WidgetCors 最外层）
+├── config/settings.py  # 环境变量集中配置（含 IAM/诊断/仿真/MinIO 配置）
+├── authz/              # AuthorizationContext / Provider(dev,gateway) / permissions / middleware
+├── models/             # HTTP DTO + SQLAlchemy ORM（会话、技能、诊断、仿真、artifact、平台设置）
+├── databases/          # MongoConnection / MySqlConnection
+├── repository/         # Mongo 定义/布局/Widget；MySQL 台账/消息/技能/诊断/仿真/设置/artifact
+├── services/           # agents / sessions / skills / simulation / diagnosis / settings / artifacts
+├── boundary/           # RuntimeClient / LangfuseClient / MinioClient（trust_env=False + timeout）
+├── routers/            # HTTP 薄层（校验 + authz require + service 调用 + 错误映射）+ internal/
+└── middleware/         # WidgetCors（仅 /api/widget/）
 ```
 
-### 分层约定
+## 关键约定
 
-- **连接层**（databases）只创建连接/句柄，不写业务逻辑；**仓储层**（repository）注入连接句柄，负责具体存取。
-- **RuntimeClient 全部请求 `trust_env=False`**：本机若开系统代理（macOS `:7899`），httpx 默认 trust_env 会读 → 127.0.0.1 请求被转代理 → 目标不可达 502（服务健康时透传 loopback，联调好时坏）。**`load_agent` 超时单独 600s**——旅程评估可能跑数分钟（首次缓存未命中）。
-- **服务间通信全部直连**：无代理、无 TLS（内网）。
-
-## 数据模型（MySQL 台账要点）
-
-- **会话有效性在台账侧判定**：`valid = status=active 且未结束且未超时`（超时默认 1 天）；`invalid_reason` = normal（正常结束）/ timeout（超时结束）。不依赖 runtime sessions.json。
-- 会话字段含 `agent_instance_id / agent_version / agent_status`（草稿 = "draft"），可区分草稿会话与线上会话。
-- **时间一律 UTC**：`datetime.now(timezone.utc).replace(tzinfo=None)`（曾用本地时区导致 last_message_at 与 created_at 不一致）。
-
-## 与前端 / runtime 的关系
-
-```
-parlant-agent-web ──REST/SSE──> parlant-agent-server :8081 ──HTTP/SSE──> parlant-agent-runtime :8000
-                                    │ 定义层（Mongo，独占写）
-                                    └─ 台账（MySQL）
-```
-
-- 前端唯一入口是本服务；鉴权/限流/CORS 集中在本服务。
-- 发布链路：本服务 push runtime 热加载 → 成功才更新定义层状态；runtime 启动反向拉取 published。
+- 定义层 Mongo 由本服务独占写；发布 = 推 runtime 热加载成功后才置 published；草稿/版本永远向前。
+- 会话有效性在台账侧判定（`status=active` 且未结束且未超时）；`request_id/user_id/user_name` 用 query 传（中文安全）。
+- SSE 透传旁路是消息历史唯一落库来源（前端须保持 SSE）；修改 SSE 帧格式需同步 web Simulate/Console/Widget。
+- 所有下游 HTTP `trust_env=False`；`load_agent` 超时 600s；外部边界输入校验、超时、截断与脱敏见 `.claude/rules/`。
+- 已知待完善：输入审核、限流、业务审计、部分平台配置/渠道治理等，见 `docs/06-dev-process/13-能力现状与待完善.md`。

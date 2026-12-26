@@ -1,0 +1,31 @@
+# runtime 多 pod / HA 规格（Phase 0 起始批次）
+
+> 方案与设计依据：`docs/06-dev-process/14-runtime多pod-HA评估.md`。
+> 本文件按 EARS 增量补充 Phase 0 验收标准；每条 AC 至少对应一个可执行测试。
+
+## 范围（本批次）
+
+1. MinIO/对象存储客户端无代理配置（评估缓存/技能/artifact 上传前置）；
+2. 评估状态接口区分“未加载”与“已加载无旅程”；
+3. ContextVariableStore 确定性变量 ID、幂等加载、保留客户值及旧变量兼容；
+4. AgentLoader 重载不删除共享变量/客户值，仅清理已移除变量。
+
+## 验收标准（EARS）
+
+| AC 编号 | 验收标准 | 测试用例 |
+|---|---|---|
+| AC-MPOD-01 | WHERE 构造 `MinioClient`，THE SYSTEM SHALL 显式禁用系统代理（`proxies={}`），避免 macOS 系统代理劫持对象存储上传 | `parlant-agent-server/tests/test_minio_proxy.py::test_minio_client_disables_system_proxy__AC_MPOD_01` |
+| AC-MPOD-02 | WHEN 查询未在 `eval_status` 登记的实例，THE SYSTEM SHALL 返回 `loaded=false`、`ready=false`；若实例已加载但无旅程（登记空 journeys），SHALL 返回 `loaded=true`、`ready=true`；存在 pending/failed 旅程时 SHALL `ready=false` | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_eval_status_unknown_vs_loaded__AC_MPOD_02` |
+| AC-MPOD-03 | WHEN 同一变量名与同一 tag 集合（含实例 agent tag）被多次创建，THE SYSTEM SHALL 生成相同确定性 variable id，不重复插入变量定义，且更新元数据时保留已有客户值 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_variable_deterministic_id_and_value_preserved__AC_MPOD_03` |
+| AC-MPOD-04 | IF 存量变量使用旧随机 id 且 name/tag 与新定义一致，THEN THE SYSTEM SHALL 复用旧变量 id 与客户值（兼容迁移）；不同 tag 集合 SHALL 得到不同 id | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_legacy_variable_reused_and_tag_scoped__AC_MPOD_04` |
+| AC-MPOD-05 | WHEN `AgentLoader.load` 重载实例，THE SYSTEM SHALL 以 `delete_variables=False` 清理 transient 实体，不删除共享 `ContextVariableStore` 变量/客户值；显式 unload/delete 时仍可删除变量 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_loader_reload_keeps_shared_variables__AC_MPOD_05` |
+| AC-MPOD-06 | WHERE 同一 remote 工具 id 被不同 agent 实例加载，THE SYSTEM SHALL 按实例命名空间隔离 ToolEntry/ToolId，后加载实例不得覆盖先加载实例的 URL/headers/variable_mappings | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_remote_tools_instance_isolated__AC_MPOD_06` |
+| AC-MPOD-07 | WHEN `AgentLoader.load(..., wait_eval=True)` 被调用，THE SYSTEM SHALL 同步等待旅程/指南评估任务完成后再返回；`wait_eval=False` 保持后台评估不阻塞 | `parlant-agent-runtime/tests/test_phase0_runtime.py::test_loader_wait_eval_awaits_tasks__AC_MPOD_07` |
+| AC-MPOD-08 | WHEN server 发布/回滚调用 `load_agent(wait_eval=True)` 且返回 eval_status.ready=false（failed/blocked/pending），THE SYSTEM SHALL 抛 PublishError 且不写 published 状态、不清空草稿；ready=true 时正常落库 | `parlant-agent-server/tests/test_publish_wait_eval.py::test_publish_requires_ready_eval__AC_MPOD_08` |
+| AC-MPOD-09 | WHERE 前端配置工具引用（关系/指南/旅程/变量），THE SYSTEM SHALL 统一使用 `ToolDef.id` 作为 canonical 引用并展示名称；runtime `resolve_tool` SHALL 按 id 解析（兼容旧 name 引用） | `parlant-agent-web/src/utils/toolRefs.test.ts::uses tool id as option value and shows name label__AC_MPOD_09`、`parlant-agent-runtime/tests/test_phase0_runtime.py::test_remote_tools_instance_isolated__AC_MPOD_06` |
+
+## 边界/错误/兼容检查点
+
+- 变量 store 远端/列表失败不能阻断加载（保持 best-effort，失败仅告警）；
+- 确定性 ID 计算必须包含 name 与排序后的 tags，确保 draft/published 通过 `agent:<instance_id>` tag 隔离；
+- 兼容旧随机 id 变量：只按 name + 精确 tag 集合匹配，避免跨 Agent/跨版本误复用。

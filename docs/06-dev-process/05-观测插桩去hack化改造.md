@@ -17,6 +17,8 @@
 > （支持传 `tracer_provider`）、parlant `OpenTelemetryTracer.span` 用 `trace.use_span`（contextvar 管理
 > current span，opentelemetry.py:186）→ EngineHooks 内 `get_current_span()` 可取到 process span。
 
+> **2026-12-25 代码位置注**：本文提到的 `app/observability/` 为历史路径；当前已按对 SDK 的关系拆分：A 类 SDK patch → `parlant-agent-runtime/app/patches/`，B 类扩展/hooks → `app/extensions/`（含 `extensions/observability/`、`retrieval.py`、`evidence_fusion.py`、`variable_refresh.py`），C 类工具 → `app/utils/`。升级时锚点由 `patch_guard` 硬校验（见 `docs/04-execution-chain/04-parlant升级平移指南.md`）。
+
 ---
 
 ## 1. 现状：parlant 3 次提交共 8 文件全量核对（2026-09-28 快照）

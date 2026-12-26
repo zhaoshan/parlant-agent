@@ -27,7 +27,7 @@ flowchart LR
 2. **核心概念**：会话、Agent、客户 + 8 大上下文工程组件（这是重点，逐篇精读）。
 3. **执行链路**：回到源码，理解"一次提问如何被处理"（把概念串成线）。
 4. **生产实践**：上线要考虑的审核、转交、加固、观测、扩展。
-5. **开发过程记录**：自研落地结论（内置 ChatUI 分析、Variables 覆盖、草稿试跑、工具指南、去 hack 化、评估机制、M1 加固、E2E-1 网关）。
+5. **开发过程记录**：自研落地结论（内置 ChatUI 分析、Variables 覆盖、草稿试跑、工具指南、去 hack 化、评估机制、M1 加固、E2E-1 网关、IAM 接入、Harness）与能力现状/待完善清单。
 6. **实战开发**：按 `plan/` 分阶段搭 admin / server / web。
 
 ---
@@ -85,12 +85,21 @@ flowchart LR
 | [08-guideline匹配性能优化评估.md](06-dev-process/08-guideline匹配性能优化评估.md) | 方案评估（未开发）：单轮 23~28 次 LLM 调用 / 29.7K+ 字符 prompt 的量与根因，批大小策略 + prompt 裁剪分层方案与 A/B 验证 |
 | [09-M1-API加固与输入审核实施方案.md](06-dev-process/09-M1-API加固与输入审核实施方案.md) | M1 实施方案：server JWT + 权限点目录 + runtime 内部 token + 输入审核 + 审计；**兼容未来统一接入层（Gateway+IAM 权限体系）的可插拔 AuthProvider 接缝设计** |
 | [10-网关接入首阶段最小实现-E2E-1范围.md](06-dev-process/10-网关接入首阶段最小实现-E2E-1范围.md) | 跨 unify-iam-server ↔ parlant-agent 的 E2E-1 最小闭环范围：IAM 极简登录签 JWT（RS256+JWKS）+ parlant-agent gateway Provider 翻译上下文；三契约锁死；SSO/数据策略延后 E2E-2 |
+| [11-parlant-agent接入unify-iam-server方案-企业SSO与个人账号.md](06-dev-process/11-parlant-agent接入unify-iam-server方案-企业SSO与个人账号.md) | parlant-agent 接入 unify-iam-server：企业 SSO + 个人账号 + 本地账号、登录 hub、静默刷新与 token-version 即时吊销 |
 | [12-Claude-Code工程化Harness.md](06-dev-process/12-Claude-Code工程化Harness.md) | Claude Code 工程化 Harness：rules/hooks/commands、EARS 验收标准→测试门禁 |
+| [13-能力现状与待完善.md](06-dev-process/13-能力现状与待完善.md) | **当前能力盘点与下一步缺口**（P0/P1/P2，聚合 docs/03-production 与 docs/06-dev-process 的待办） |
+| [14-runtime多pod-HA评估.md](06-dev-process/14-runtime多pod-HA评估.md) | runtime 多 pod/HA 现状评估、已确认方案与 16 号评审意见处置（Redis 协调、版本化按需加载、共享评估缓存、Streams 会话队列、server 多副本、可选 Pod 识别与 LRU） |
+| [15-多pod前置验证记录.md](06-dev-process/15-多pod前置验证记录.md) | 多 pod 前置验证：Redis/对象存储连通性与能力、草稿/正式评估缓存分存可行性、本机+Docker 双 pod 模拟限制 |
 
 ### 待跟进问题（to-follow-up）
 | 文档 | 状态 |
 |---|---|
 | [挽留计数与工具职责.md](to-follow-up/挽留计数与工具职责.md) | 已解决：journey_node_counter 差 1 排查实录 + tool→fork 走通（loader 补 REEVALUATION 关系）+ 变量泄漏幻觉 + 插桩 parlant-agent |
+| [Journey工具节点引擎守卫.md](to-follow-up/Journey工具节点引擎守卫.md) | tool 节点→fork 引擎守卫记录 |
+| [登录租户管控-parlant客户租户校验.md](to-follow-up/登录租户管控-parlant客户租户校验.md) | 登录/租户与 parlant 客户租户校验（待跟进） |
+
+### specs 已实现能力规格
+`docs/specs/` 记录实现规格与 EARS 验收标准：`evidence-fusion`、`auto-simulation`、`variable-refresh`、`session-diagnosis`、`ui-consistency`、`web-widget-origin-whitelist`、`skill-invoke-execution`、`skill-scope-system`、`skills-package-parsing`、`trace-artifacts`、`definition-static-audit` 等（索引模板见 `specs/README.md`）。
 
 ### 04-execution-chain 源码执行链路（基于 v3.3.1 源码）
 | 文档 | 内容 |

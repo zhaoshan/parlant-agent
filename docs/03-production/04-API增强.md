@@ -2,6 +2,8 @@
 
 > ✅ 已核对（2026-09-30）：与官网一致。
 
+> **平台落地状态（2026-12-25）**：server `app/authz/`（dev/gateway Provider + 权限点 + 中间件）、runtime `/internal/*` X-Internal-Token、CORS 收紧、SSE query token 已落地；限流（rate limit）、业务审计表与 runtime 侧生产限流策略未实现。详见 `docs/06-dev-process/09`、`docs/06-dev-process/13`。
+
 # API 增强 (API Hardening)
 
 Parlant 提供了一套健壮的授权与限流系统，用于保护你的 API 免受未授权访问与滥用。本指南将说明如何实现自定义授权策略（authorization policy）与限流器（rate limiter），以加固你的生产环境部署。
