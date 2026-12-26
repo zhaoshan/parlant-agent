@@ -15,5 +15,7 @@ describe('toolRefs canonical id', () => {
     ])
     expect(toolRefLabel('tool_abc', tools)).toBe('get_customer_profile')
     expect(toolRefLabel('tavily_search', tools)).toBe('tavily_search')
+    // 旧定义仍按 name 引用时展示可读名称
+    expect(toolRefLabel('get_customer_profile', tools)).toBe('get_customer_profile')
   })
 })

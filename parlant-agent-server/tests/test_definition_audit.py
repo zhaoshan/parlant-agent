@@ -277,3 +277,26 @@ async def test_audit_endpoint_uses_body_or_stored_definition__AC_AUDIT_05() -> N
     with pytest.raises(HTTPException) as exc:
         await audit_agent("missing", req, None, ctx=None)  # type: ignore[arg-type]
     assert exc.value.status_code == 404
+
+
+def test_relationship_accepts_remote_tool_id__AC_MPOD_09() -> None:
+    d = _clean_definition()
+    d["tools"]["tools"].append(
+        {
+            "id": "tool_lookup",
+            "name": "customer_lookup",
+            "type": "http",
+            "source": "remote",
+            "method": "GET",
+            "url": "http://127.0.0.1:8300/customer/{customer_id}",
+        }
+    )
+    # canonical 工具引用（ToolDef.id）不应被审计误报为未知实体
+    d["relationships"]["relationships"].append(
+        {"id": "rel_tool", "source": "gdl_1", "target": "tool_lookup", "kind": "reevaluation"}
+    )
+    res = audit_definition(d)
+    assert not any(
+        i["code"] == "RELATIONSHIP_UNKNOWN_ENTITY" and i["entity_id"] == "rel_tool"
+        for i in res["issues"]
+    )

@@ -63,7 +63,9 @@ function entityGroups(d: AgentDefinition | null | undefined): { label: string; o
 function EntitySelect(props: { value: string; onChange: (v: string) => void; definition: AgentDefinition | null | undefined }) {
   const { value, onChange, definition } = props
   const groups = entityGroups(definition)
-  const known = groups.some((g) => g.options.some((o) => o.value === value))
+  const known =
+    groups.some((g) => g.options.some((o) => o.value === value)) ||
+    (definition?.tools?.tools ?? []).some((t) => t.name === value)
   return (
     <div className="flex flex-col gap-1">
       <select className={`${inputCls} w-full cursor-pointer`} value={value} onChange={(e) => onChange(e.target.value)}>

@@ -416,7 +416,7 @@ def audit_definition(defn: dict[str, Any] | None) -> dict[str, Any]:
             ))
 
     # ---------------- relationship
-    known_entities = guideline_id_set | observation_ids | journey_id_set | tool_names | BUILTIN_TOOLS
+    known_entities = guideline_id_set | observation_ids | journey_id_set | tool_names | tool_id_set | BUILTIN_TOOLS
     for ridx, r in enumerate(relationships):
         rid = str(r.get("id") or f"rel#{ridx}")
         rpath = f"relationships.relationships[{ridx}]"

@@ -21,6 +21,8 @@ export function toolRefOptions(tools: ToolDef[] | undefined): ToolRefOption[] {
 
 export function toolRefLabel(ref: string, tools: ToolDef[] | undefined): string {
   if (!ref) return ''
-  const found = (tools ?? []).find((t) => t.id === ref || (!t.id && t.name === ref))
+  const found =
+    (tools ?? []).find((t) => t.id === ref) ||
+    (tools ?? []).find((t) => t.name === ref)
   return found?.name || found?.id || ref
 }
