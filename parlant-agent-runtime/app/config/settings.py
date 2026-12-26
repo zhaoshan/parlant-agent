@@ -60,6 +60,22 @@ class Settings(BaseSettings):
     eval_cache_sync_enabled: bool = True
     eval_cache_pull_timeout_seconds: float = Field(default=60.0, ge=1.0, le=120.0)
 
+    # 会话数据面（Phase 2/3）：Redis Streams 唤醒 + 会话租约 + Mongo 游标/fencing
+    runtime_streams_enabled: bool = True
+    runtime_fifo_enabled: bool = True  # false=回退旧的后台 restart 打断语义（灰度开关）
+    session_stream_key: str = "parlant:session_jobs"
+    session_stream_group: str = "parlant:session_workers"
+    session_stream_dlq_key: str = "parlant:session_jobs_dlq"
+    session_worker_concurrency: int = Field(default=4, ge=1, le=64)
+    session_lease_ttl_ms: int = Field(default=60000, ge=5000, le=600000)
+    session_lease_renew_ms: int = Field(default=20000, ge=1000, le=300000)
+    session_lease_wait_timeout_seconds: float = Field(default=30.0, ge=0.1, le=120.0)
+    session_stream_block_ms: int = Field(default=5000, ge=100, le=30000)
+    session_stream_claim_min_idle_ms: int = Field(default=60000, ge=5000, le=600000)
+    session_stream_claim_interval_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    session_stream_max_deliveries: int = Field(default=3, ge=1, le=20)
+    session_stream_reconcile_ms: int = Field(default=5000, ge=1000, le=60000)
+
     # 基础设施；必需：.env 的 MONGO_URI / QDRANT_URL
     mongo_uri: str
     qdrant_url: str

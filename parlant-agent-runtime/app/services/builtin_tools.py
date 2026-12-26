@@ -22,6 +22,7 @@ from typing import Any
 
 import parlant.sdk as p
 import structlog
+from parlant.sdk import _Tag
 
 from app.utils.log_format import current_trace_id, log_info
 
@@ -110,6 +111,26 @@ def _ctx(context: p.ToolContext) -> str:
     )
 
 
+async def _next_counter(key: tuple[str, str]) -> int:
+    """跨 pod 计数器：优先 Redis INCR（多 pod 连续），不可用降级进程内内存。"""
+    try:
+        from app.config import get_settings
+        from app.services.redis_client import get_redis
+
+        if get_settings().redis_url:
+            client = await get_redis()
+            if client is not None:
+                redis_key = f"parlant:counter:{key[0]}:{key[1]}"
+                count = int(await client.incr(redis_key))
+                await client.expire(redis_key, 86400)
+                return count
+    except Exception as exc:  # noqa: BLE001 - Redis 异常降级内存计数，不阻断工具
+        _log(f"journey_node_counter: Redis 计数失败，降级内存：{type(exc).__name__}: {exc}")
+    count = _counters.get(key, 0) + 1
+    _counters[key] = count
+    return count
+
+
 @p.tool
 async def journey_node_counter(
     context: p.ToolContext,
@@ -123,8 +144,7 @@ async def journey_node_counter(
     ToolContext 带节点 id，当前未暴露）；单进程内存，重启清零。
     """
     key = (context.agent_id, context.session_id)
-    count = _counters.get(key, 0) + 1
-    _counters[key] = count
+    count = await _next_counter(key)
 
     _log(
         f"journey_node_counter: [{_ctx(context)}] max_value={max_value} -> count={count}"
@@ -168,7 +188,7 @@ async def variable_update(
 
         # 解析 agent 声明的变量（name -> variable），与 entity_cq 一致：agent tag + 无标签
         vars_by_name: dict[str, Any] = {}
-        for tag in ([p.Tag.for_agent_id(agent.id).id] + [t.id for t in agent.tags] + [""]):
+        for tag in ([_Tag.for_agent_id(agent.id).id] + [t.id for t in agent.tags] + [""]):
             for var in await cv_store.list_variables(tags=[tag] if tag else []):
                 vars_by_name.setdefault(var.name, var)
 

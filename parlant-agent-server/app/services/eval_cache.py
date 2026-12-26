@@ -55,7 +55,7 @@ class EvalCacheService:
         self._local_lock = asyncio.Lock()
         self._cached: dict[str, Any] | None = None
         self._cached_at = 0.0
-        self._cache_ttl = 30.0
+        self._cache_ttl = 300.0
 
     async def _read_unlocked(self) -> dict[str, Any]:
         try:

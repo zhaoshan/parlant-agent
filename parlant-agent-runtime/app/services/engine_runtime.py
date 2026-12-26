@@ -34,6 +34,11 @@ async def init_runtime(server: p.Server) -> EngineRuntime:
 
     settings = get_settings()
     await eval_status.configure_shared_redis(settings.redis_url, settings.eval_status_ttl_seconds)
+    from app.services.session_state import SessionStateService, set_session_state_service
+
+    session_state = SessionStateService(settings.session_store_uri or settings.mongo_uri)
+    await session_state.ensure_indexes()
+    set_session_state_service(session_state)
     # 按需加载 patch 的 resolver：任意请求落到本 pod 时，缺失实例自动向 server 拉定义加载
     from app.patches.on_demand_loading import set_agent_resolver
 

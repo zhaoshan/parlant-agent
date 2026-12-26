@@ -21,6 +21,8 @@
 """
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any
 
 import httpx
 import parlant.sdk as p
@@ -39,11 +41,25 @@ from app.patches.journey_eval_braces import install_journey_eval_braces_patches
 from app.patches.journey_hash_stable import install_stable_journey_hash
 from app.patches.on_demand_loading import install_on_demand_loading_patch
 from app.patches.plugin_client_proxy import install_plugin_client_no_proxy
+from app.patches.session_runtime import install_session_runtime_patches
 from app.patches.span_enrichment import install_span_enrichment
 from app.patches.tool_call_span import install_tool_call_span
 from app.patches.tool_payload_limit import install_tool_payload_limit
 from app.routers.app_setup import configure_api
-from app.services import get_runtime, init_runtime
+from app.services import eval_status, get_runtime, init_runtime
+from app.services.redis_client import close_redis
+from app.services.session_state import get_session_state_service
+from app.services.session_worker import start_session_worker, stop_session_worker
+
+# 后台任务引用集合（防止 asyncio.create_task 返回的 task 被 GC 回收；完成即移除）
+_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _spawn_bg(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
 from app.utils.startup_policy import should_load_sample_fallback
 
 
@@ -66,6 +82,7 @@ def install_runtime_patches(tool_result_max_payload_kb: int = 512) -> None:
     install_tool_payload_limit(tool_result_max_payload_kb)  # 工具结果回传上限（16KB -> 可配，适配技能 JSON 256KB）
     install_span_enrichment()         # 引擎容器 span 的 input/output 补充（prep_iteration/matcher/tool_caller/message_generation/response_analysis）
     install_on_demand_loading_patch()  # 任意 pod 会话/处理前按需加载版本实例
+    install_session_runtime_patches()  # 会话数据面：Streams 唤醒/原子 offset/fencing/FIFO
 
 
 async def _load_published_agents() -> list[str]:
@@ -158,6 +175,16 @@ async def _load_published_agents_after_ready(server: p.Server) -> None:
         print(f"⚠️ 后台加载 published agents 失败：{type(exc).__name__}: {exc}")
 
 
+async def _start_session_worker_after_ready(server: p.Server) -> None:
+    try:
+        await server.ready.wait()
+        await start_session_worker(server)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - worker 启动失败不阻断 HTTP 服务
+        print(f"⚠️ 启动 session worker 失败：{type(exc).__name__}: {exc}")
+
+
 async def main() -> None:
     settings = get_settings()
     # 全部 SDK 补丁的统一安装入口（app/patches/，幂等；须在 p.Server 装配前完成）。
@@ -193,8 +220,16 @@ async def main() -> None:
         await init_runtime(server)
         # 观测 hooks 与 SDK 补丁已在装配前统一安装（install_runtime_patches）；
         # configure_hooks 在 __aenter__ 装配期由 p.Server 调用。
-        asyncio.create_task(_load_published_agents_after_ready(server))
+        _spawn_bg(_load_published_agents_after_ready(server))
+        _spawn_bg(_start_session_worker_after_ready(server))
         print("✅ parlant-agent-runtime 已装配（零预加载），Server ready 后后台加载 agents")
+
+    await stop_session_worker()
+    state = get_session_state_service()
+    if state is not None:
+        await state.close()
+    await eval_status.close_shared_redis()
+    await close_redis()
 
 
 if __name__ == "__main__":

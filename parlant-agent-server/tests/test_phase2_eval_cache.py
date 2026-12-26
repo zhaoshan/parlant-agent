@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.services.eval_cache import EvalCacheError, EvalCacheService
+from app.services.publish_lock import PublishLock
 
 
 class _FakeStorage:
@@ -50,3 +51,20 @@ async def test_eval_cache_snapshot_merge_and_draft_filter__AC_MPOD_16() -> None:
     with pytest.raises(EvalCacheError) as exc2:
         await svc.merge(guidelines=[{"id": f"g{i}"} for i in range(10)], journeys=[])
     assert exc2.value.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_eval_cache_merge_lock_conflict__AC_MPOD_16() -> None:
+    """锁被占用时合并返回 409（不破坏已有快照）；合并成功后内存快照立即更新。"""
+    storage = _FakeStorage()
+    lock = PublishLock()  # 进程内锁
+    svc = EvalCacheService(storage, "b", snapshot_lock=lock)  # type: ignore[arg-type]
+    async with lock.hold("__eval_cache_snapshot__"):
+        with pytest.raises(EvalCacheError) as exc:
+            await svc.merge(guidelines=[{"id": "g1"}], journeys=[])
+        assert exc.value.status_code == 409
+    # 释放后可合并；随后 get_snapshot 直接命中内存缓存（无需再次读对象存储）
+    r = await svc.merge(guidelines=[{"id": "g1"}], journeys=[])
+    assert r["guidelines"] == 1
+    snap = await svc.get_snapshot()
+    assert [d["id"] for d in snap["guidelines"]] == ["g1"]

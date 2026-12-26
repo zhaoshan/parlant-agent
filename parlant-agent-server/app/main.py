@@ -92,7 +92,7 @@ from app.services import (
 )
 from app.services.eval_cache import EvalCacheService
 from app.services.platform_settings import PlatformSettingsService
-from app.services.publish_lock import build_publish_lock
+from app.services.publish_lock import PublishLock, build_publish_lock
 from app.services.trace_artifacts import TraceArtifactService
 
 
@@ -148,11 +148,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.minio_secure,
     )
     publish_lock = build_publish_lock()
+    eval_cache_lock = PublishLock(settings.redis_url, ttl_seconds=60.0)
     eval_cache_service = EvalCacheService(
         minio_client,
         settings.minio_eval_cache_bucket,
         max_entries=settings.eval_cache_max_entries,
-        snapshot_lock=publish_lock,
+        snapshot_lock=eval_cache_lock,
     )
     try:
         await asyncio.to_thread(minio_client.ensure_bucket, settings.minio_eval_cache_bucket)
@@ -210,6 +211,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runtime_client = runtime_client
     app.state.publish_lock = publish_lock
     app.state.eval_cache_service = eval_cache_service
+    app.state.eval_cache_lock = eval_cache_lock
     app.state.langfuse_client = langfuse_client
     app.state.agent_service = agent_service
     app.state.session_service = session_service
@@ -241,6 +243,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.simulation_service = simulation_service
     yield
     await publish_lock.close()
+    await eval_cache_lock.close()
     await mongo.close()
     await mysql.close()
 
